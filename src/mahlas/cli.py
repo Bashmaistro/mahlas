@@ -21,8 +21,21 @@ app = typer.Typer(help="mahlas: local pseudonymization proxy", no_args_is_help=T
 DEFAULT_SERVE_PORT = 8787
 
 
+def _version(value: bool) -> None:
+    if value:
+        from mahlas import __version__
+
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
 @app.callback()
-def main() -> None:
+def main(
+    version: Annotated[
+        bool | None,
+        typer.Option("--version", callback=_version, is_eager=True, help="Print the version."),
+    ] = None,
+) -> None:
     """mahlas: local pseudonymization proxy."""
 
 
