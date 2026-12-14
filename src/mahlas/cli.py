@@ -484,6 +484,38 @@ def inspect(
 
 
 @app.command()
+def doctor(
+    canary: Annotated[
+        bool, typer.Option("--canary", help="Self-test with synthetic canaries (no network).")
+    ] = False,
+    config: Annotated[Path, typer.Option(help="Path to mahlas.toml.")] = Path("mahlas.toml"),
+) -> None:
+    """Check configuration; with --canary, prove nothing sensitive leaves."""
+    from mahlas import doctor as doc
+    from mahlas.config import Config
+    from mahlas.wrapper import project_root
+
+    root = project_root(Path.cwd())
+    cfg = Config.load(config if config.exists() else root / "mahlas.toml")
+    checks = doc.config_checks(root, cfg)
+    if canary:
+        from mahlas.engine import build_transformer
+
+        terms: list[str] = []
+        if (root / ".mahlas").exists():
+            t, vault = build_transformer(root, cfg)
+            terms = doc.project_sensitive_terms(t)
+            vault.close()
+        checks += doc.canary(cfg, terms)
+    colors = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "INFO": "blue"}
+    for c in checks:
+        typer.secho(f"  {c.status:<4}", fg=colors[c.status], nl=False)
+        typer.echo(f"  {c.name}" + (f": {c.detail}" if c.detail else ""))
+    if any(c.status == "FAIL" for c in checks):
+        raise typer.Exit(1)
+
+
+@app.command()
 def serve(
     host: Annotated[
         str | None, typer.Option(help="Bind address (loopback only by default).")
