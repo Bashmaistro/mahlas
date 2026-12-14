@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -425,6 +426,61 @@ def claude(
 
         code = run_child([exe, *ctx.args], child_env(server.url))
     raise typer.Exit(code)
+
+
+@app.command()
+def inspect(
+    which: Annotated[str, typer.Argument(help="`last`, `list` or a request id.")] = "last",
+    diff: Annotated[bool, typer.Option("--diff", help="Show changed lines.")] = False,
+    max_lines: Annotated[int, typer.Option(help="Most changed lines to show.")] = 200,
+    config: Annotated[Path, typer.Option(help="Path to mahlas.toml.")] = Path("mahlas.toml"),
+) -> None:
+    """Show what a request sent, next to what it was locally."""
+    from mahlas.audit.inspect import find, inspect_payload
+    from mahlas.audit.log import AuditLog
+    from mahlas.config import Config
+    from mahlas.engine import STATE_DIR, build_transformer
+    from mahlas.wrapper import project_root
+
+    root = project_root(Path.cwd())
+    cfg = Config.load(config if config.exists() else root / "mahlas.toml")
+    kept = AuditLog(root / STATE_DIR / "audit").kept()
+    if which == "list":
+        for p in reversed(kept):
+            meta = json.loads(p.read_text(encoding="utf-8")).get("meta", {})
+            typer.echo(
+                f"{meta.get('id')}  {meta.get('route'):<12} {meta.get('model') or '-':<28} "
+                f"{meta.get('bytes_out', 0):>9} B  {meta.get('replacements')}"
+            )
+        return
+    path = find(kept, which)
+    if path is None:
+        typer.secho(
+            "no kept request found. Requests are kept after they pass through the proxy "
+            "([audit] keep_last).",
+            fg="yellow",
+        )
+        raise typer.Exit(1)
+    t, vault = build_transformer(root, cfg)
+    ins = inspect_payload(path, t)
+    vault.close()
+    m = ins.meta
+    typer.echo(f"request {m.get('id')}  route {m.get('route')}  model {m.get('model')}")
+    typer.echo(
+        f"  {m.get('bytes_in')} B local -> {m.get('bytes_out')} B sent, "
+        f"leak guard {m.get('leak_guard')}, {ins.strings} strings"
+    )
+    typer.echo(f"\nreplacements ({len(ins.replacements)} distinct):")
+    for r in ins.replacements:
+        typer.echo(f"  {r.local:<32} -> {r.sent:<32} {r.kind:<6} x{r.count}")
+    if diff:
+        typer.echo(f"\nchanged lines ({len(ins.changes)}):")
+        for c in ins.changes[:max_lines]:
+            typer.echo(f"  {c.path}:{c.line}")
+            typer.secho(f"    local: {c.local}", fg="red")
+            typer.secho(f"    sent:  {c.sent}", fg="green")
+        if len(ins.changes) > max_lines:
+            typer.echo(f"  ... {len(ins.changes) - max_lines} more (--max-lines)")
 
 
 @app.command()

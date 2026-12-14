@@ -101,7 +101,10 @@ def build_worker(t: Transformer, vault: Vault, cfg: Config) -> Worker | None:
 def build_pipeline(root: Path, cfg: Config) -> AnthropicPipeline:
     t, vault = build_transformer(root, cfg)
     audit = AuditLog(
-        root / STATE_DIR / "audit", enabled=cfg.audit.enabled, payloads=cfg.audit.payloads
+        root / STATE_DIR / "audit",
+        enabled=cfg.audit.enabled,
+        payloads=cfg.audit.payloads,
+        keep_last=cfg.audit.keep_last,
     )
     pipe = AnthropicPipeline(
         t,

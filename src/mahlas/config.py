@@ -59,6 +59,7 @@ class LLMConfig(_Section):
 class AuditConfig(_Section):
     enabled: bool = True
     payloads: bool = False
+    keep_last: int = 20  # egress payloads kept for `mahlas inspect`; 0 disables
 
 
 class Config(_Section):
