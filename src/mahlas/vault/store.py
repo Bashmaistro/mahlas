@@ -72,6 +72,15 @@ CREATE TABLE IF NOT EXISTS term (
     count INTEGER NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS llm_verdict (
+    norm TEXT NOT NULL,
+    model TEXT NOT NULL,
+    sensitive INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    at REAL NOT NULL,
+    PRIMARY KEY (norm, model)
+);
 CREATE TABLE IF NOT EXISTS session (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at REAL NOT NULL
@@ -227,6 +236,24 @@ class Vault:
                 "UPDATE term SET decision = ?, category = ?, source = ?, updated_at = ? "
                 "WHERE norm = ?",
                 (decision, category, source, time.time(), norm),
+            )
+
+    def llm_verdicts(self, model: str) -> dict[str, tuple[bool, str, float]]:
+        """Cached classifications: a term is classified once per project and model."""
+        return {
+            n: (bool(sv), c, conf)
+            for n, sv, c, conf in self.db.execute(
+                "SELECT norm, sensitive, category, confidence FROM llm_verdict WHERE model = ?",
+                (model,),
+            )
+        }
+
+    def put_llm_verdicts(self, model: str, rows: list[tuple[str, bool, str, float]]) -> None:
+        now = time.time()
+        with self.db:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO llm_verdict VALUES (?, ?, ?, ?, ?, ?)",
+                [(n, model, int(sv), c, conf, now) for n, sv, c, conf in rows],
             )
 
     def close(self) -> None:
