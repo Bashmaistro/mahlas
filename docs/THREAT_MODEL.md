@@ -59,11 +59,16 @@ terms through the real proxy. `mahlas inspect last --diff` shows exactly what a 
 - **Placeholders from an earlier process.** A secret placeholder in history from a previous run stays a
   placeholder: its value is gone, by design.
 
+- **OpenAI-compatible clients** are protected the same way, with one difference: reasoning fields
+  in their history are transformed like any text (they carry no signature).
+
 ## Assumptions
 
 - Nobody else can read `.mahlas/` (it holds the project key, the pseudonym mapping and PII originals).
   `.mahlas/.gitignore` keeps everything but `terms.yaml` out of git; `mahlas doctor` fails if the vault
   is committed.
+- The dashboard (`/_mahlas/`) shows real names. It needs the per-run token printed at startup,
+  answers only to loopback Host names and is read-only. Do not share the printed URL.
 - The local model is yours. The locality guard refuses a public address unless you set `allow_remote`.
 - Subscription (OAuth) login through a custom base URL is unverified; API keys and auth tokens are
   forwarded untouched.

@@ -9,7 +9,7 @@
 | M2 Discovery | Done: `mahlas scan`, strict unknown-term pass, `mahlas review`, incremental scan, memo cache. |
 | M3 Local LLM | Code done (backends, T1/T2, scan `--llm`, runtime worker, `mahlas eval`). Model evals pending: no local model on the dev machine. |
 | M4 UX and trust | Done: `mahlas claude`, `inspect`, `doctor --canary`, inject note, media policy, packaging (`uvx --from git+…`), threat model. |
-| M5 Expansion | not started |
+| M5 Expansion | Done: incremental tool JSON, OpenAI Chat Completions adapter, Batches API, dashboard. Deferred: Responses API, single binary. |
 
 ### M1 exit criteria
 
@@ -60,6 +60,19 @@ Measured on a copy of this project's own `site-packages` (2,994 files, 39 MB, no
       and `uvx --from <wheel>` both run `doctor --canary` cleanly. Not on PyPI (publishing is the owner's call).
 - [x] [THREAT_MODEL.md](THREAT_MODEL.md) and README "What it does NOT protect".
 - Deferred: Textual TUI for `review` (the prompt loop works), localhost web dashboard (M5).
+
+### M5
+
+- [x] Incremental tool-JSON reverse (property test: any fragmentation = whole-document reverse).
+- [x] OpenAI-compatible Chat Completions adapter, upstream `proxy.openai_upstream`. Clients: Aider
+      (`OPENAI_API_BASE`), Continue (`apiBase`), Codex CLI with a custom provider and
+      `wire_api = "chat"`; `serve` prints `OPENAI_BASE_URL`. Tested against mocked upstreams only.
+- [x] Message Batches API: create (pseudonymized), results (reversed), list/retrieve/cancel/delete.
+- [x] Local dashboard at `/_mahlas/` (token, loopback Host, CSP).
+- [ ] **Deferred:** OpenAI Responses API (`/v1/responses`, Codex's default wire API): different item
+      structure and event stream; blocked as an unknown endpoint until then.
+- [ ] **Deferred:** single binary. The wheel works with `uvx`; PyInstaller/Nuitka would have to bundle
+      wordfreq's data (≈58 MB) and is worth it only if someone needs it.
 
 ## How to try it (human run)
 

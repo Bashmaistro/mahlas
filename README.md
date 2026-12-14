@@ -11,7 +11,7 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development (M0–M4 done; real-model evals pending).** See [docs/PROGRESS.md](docs/PROGRESS.md).
+**Status: early development (M0–M5 done; real-model evals pending).** See [docs/PROGRESS.md](docs/PROGRESS.md).
 Discovery works without any LLM; a local model (Ollama, llama.cpp, LM Studio, vLLM, …) is optional. Do not rely on it for real
 confidential code until it has been tested by more people.
 
@@ -24,6 +24,18 @@ confidential code until it has been tested by more people.
 - Reversal is byte-exact so `Edit.old_string` matches the real file.
 
 Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Other clients
+
+`mahlas serve` also speaks the OpenAI Chat Completions API, so OpenAI-compatible tools can use it:
+
+```bash
+mahlas serve      # prints the URLs and a dashboard link
+export OPENAI_BASE_URL=http://127.0.0.1:8787/v1   # Aider: OPENAI_API_BASE; Continue: apiBase
+```
+
+Requests go to `proxy.openai_upstream` (default `https://api.openai.com`). Codex CLI works with a
+custom provider that sets `wire_api = "chat"`; the Responses API is not supported yet.
 
 ## Optional: a local model
 
@@ -56,6 +68,9 @@ ordinary words (*Deniz*, *Ege*) need an entry in `terms.yaml`. Read the full
 mahlas doctor --canary     # self-test: random canaries + your own terms through the real proxy
 mahlas inspect last --diff # exactly what the last request sent, next to what it was locally
 ```
+
+`mahlas claude` and `mahlas serve` also print a link to a local dashboard (`/_mahlas/`): requests,
+blocks and the pseudonym mapping, behind a per-run token.
 
 ## Development
 

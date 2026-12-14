@@ -209,9 +209,15 @@ Once a secret or PII value is known it is replaced **anywhere** it appears, cont
 |---|---|
 | `POST /v1/messages` | full transform, streaming and non-streaming |
 | `POST /v1/messages/count_tokens` | **forward transform required**, because the body contains the full content |
-| `POST /v1/messages/batches*` | forward transform; results reversed. Later milestone |
-| `GET /v1/models*` | passthrough |
+| `POST /v1/messages/batches` | forward transform of every request's `params`; one leak guard over all |
+| `GET /v1/messages/batches/{id}/results` | JSONL; each result message reversed (secret placeholders stay if fetched by a later process) |
+| `GET /v1/messages/batches[/{id}]`, `POST …/cancel`, `DELETE …/{id}` | passthrough (no content) |
+| `POST /v1/chat/completions`, `/chat/completions` | OpenAI-compatible adapter → `proxy.openai_upstream` |
+| `GET /v1/models*` | passthrough; to the OpenAI upstream for Bearer-only clients |
+| `GET /_mahlas/…` | local dashboard (token + loopback Host only); never forwarded |
 | anything else | `unknown_endpoint_policy`: `block` (default) or `passthrough-if-no-body`. Always logged |
+
+A passthrough request that carries a body is refused: passthrough routes have no content, so a body is never forwarded untransformed.
 
 ### 5.2 Headers
 
@@ -268,7 +274,9 @@ flush(): emit reverse(buf)
 ```
 This is correct only because aliases are prefix-free and substring-free (4.5).
 
-**Tool JSON:** v1 buffers the whole block and then reverses deep and JSON-aware. That costs some UX, because tool input arrives in one piece. v2 option: holdback over the raw JSON fragment, inserting JSON-escaped originals.
+**Tool JSON (v2, M5):** `core/jsonstream.py` tokenizes the raw JSON fragments, passes structure through as it arrives and reverses string *values* (never keys) through a TextReverser each, re-encoding them as JSON. Escapes, `\uXXXX` and surrogate pairs split across fragments are held back. For any fragmentation the result equals the whole-document reverse. The same reverser handles OpenAI `tool_calls[].function.arguments`.
+
+**OpenAI-compatible adapter (M5):** Chat Completions requests and responses walked like Anthropic ones (content parts, media policy, `tool_calls` arguments as JSON strings, tool/function schemas, `response_format`). Reasoning fields (`reasoning_content`, `reasoning`) carry no signature, so unlike thinking blocks they are transformed and leak-checked. The inject note is a first system message. SSE chunks are reversed per choice; tails flush before the `finish_reason` chunk and `[DONE]`. The Responses API (`/v1/responses`) is not supported yet.
 
 ### 5.5 Errors
 
@@ -452,7 +460,7 @@ class LLMBackend(Protocol):
 - `mahlas inspect last|<id>`: local vs. sent. The local view is rebuilt by reversing the kept egress with the vault; secret values are not on disk, so secrets show as placeholders.
 - `mahlas review`: a TUI for UNKNOWN and LLM-suggested terms.
 - `mahlas doctor`: config sanity (including "the vault is not committed"), scan freshness, backend reachability, and `--canary` (section 13): random canaries plus the project's own terms through the real proxy app against an in-process mock upstream; no network; prints term ids only.
-- Later: a localhost web dashboard (sessions, mappings, blocks).
+- `/_mahlas/` dashboard (M5): session counters, recent requests, leak-guard blocks, the mapping table with blurred originals, PII fakes. A random per-run token becomes an HttpOnly SameSite=Strict cookie; the Host header must be a loopback name (DNS rebinding); strict CSP, no external resources.
 
 ---
 
