@@ -221,5 +221,13 @@ class Vault:
             return list(self.db.execute(q + " WHERE decision = ? ORDER BY count DESC", (decision,)))
         return list(self.db.execute(q + " ORDER BY count DESC"))
 
+    def set_decision(self, norm: str, decision: str, category: str, source: str) -> None:
+        with self.db:
+            self.db.execute(
+                "UPDATE term SET decision = ?, category = ?, source = ?, updated_at = ? "
+                "WHERE norm = ?",
+                (decision, category, source, time.time(), norm),
+            )
+
     def close(self) -> None:
         self.db.close()

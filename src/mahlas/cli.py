@@ -99,6 +99,85 @@ def scan(
     typer.echo("\nNext: `mahlas review` to confirm decisions into .mahlas/terms.yaml")
 
 
+CATEGORY_KEYS = {"o": "org", "p": "person", "r": "product", "c": "codename", "d": "domain",
+                 "l": "location", "x": "other"}  # fmt: skip
+CATEGORY_PROMPT = "  category [o]rg [p]erson p[r]oduct [c]odename [d]omain [l]ocation [x]other"
+
+
+@app.command()
+def review(
+    sensitive: Annotated[
+        list[str] | None, typer.Option("--sensitive", help="Mark TERM sensitive (repeatable).")
+    ] = None,
+    safe: Annotated[
+        list[str] | None, typer.Option("--safe", help="Mark TERM safe (repeatable).")
+    ] = None,
+    category: Annotated[str, typer.Option(help="Category for --sensitive terms.")] = "other",
+    show_all: Annotated[
+        bool, typer.Option("--all", help="Also confirm scan-SENSITIVE terms, not only UNKNOWN.")
+    ] = False,
+    list_only: Annotated[bool, typer.Option("--list", help="Print, do not ask.")] = False,
+    limit: Annotated[int, typer.Option(help="Most terms to go through.")] = 200,
+) -> None:
+    """Confirm scan results into .mahlas/terms.yaml (user decisions always win)."""
+    from mahlas.engine import state_dir
+    from mahlas.vault.store import Vault
+    from mahlas.vault.termsfile import TermsFile
+
+    d = state_dir(Path.cwd())
+    terms_path = d / "terms.yaml"
+    tf = TermsFile.load(terms_path)
+    vault = Vault(d / "vault.db")
+    changed = 0
+
+    def decide(term: str, decision: str, cat: str) -> None:
+        nonlocal changed
+        from mahlas.core.casing import fold
+
+        tf.decide(term, decision, cat)  # type: ignore[arg-type]
+        vault.set_decision(fold(term), decision, cat, "user")
+        changed += 1
+
+    if sensitive or safe:
+        for term in sensitive or []:
+            decide(term, "sensitive", category)
+        for term in safe or []:
+            decide(term, "safe", "generic")
+    else:
+        rows = [
+            r
+            for r in vault.terms()
+            if r[2] == "unknown" or (show_all and r[2] == "sensitive" and r[4] != "user")
+        ]
+        if not rows:
+            typer.echo("nothing to review. Run `mahlas scan` first.")
+        for norm, surface, decision, cat, source, count in rows[:limit]:
+            typer.echo(f"\n{surface}  ({decision}, {source}, x{count})")
+            for path, line, snippet in vault.contexts(norm):
+                typer.echo(f"    {path}:{line}: {snippet}")
+            if list_only:
+                continue
+            answer = (
+                typer.prompt(
+                    "  [s]ensitive / [a] safe / [n]ext / [q]uit", default="n", show_default=False
+                )
+                .strip()
+                .lower()
+            )
+            if answer.startswith("q"):
+                break
+            if answer.startswith("a"):
+                decide(surface, "safe", "generic")
+            elif answer.startswith("s"):
+                current = next((k for k, v in CATEGORY_KEYS.items() if v == cat), "x")
+                key = typer.prompt(CATEGORY_PROMPT, default=current).strip().lower()[:1]
+                decide(surface, "sensitive", CATEGORY_KEYS.get(key, "other"))
+    if changed:
+        tf.save(terms_path)
+        typer.echo(f"\n{changed} decision(s) written to {terms_path}")
+    vault.close()
+
+
 @app.command()
 def serve(
     host: Annotated[
