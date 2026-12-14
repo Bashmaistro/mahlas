@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>mahlas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { --bg:#f7f7f5; --fg:#1c1c1a; --muted:#6b6b66; --line:#e2e1dc; --ok:#2f7d4f; --bad:#b3362c; --card:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ecebe6; --muted:#9a9993; --line:#2c2c2a; --card:#1e1e1c; } }
+* { box-sizing: border-box; }
+body { margin:0; font: 14px/1.45 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+header { padding:20px 28px 8px; display:flex; align-items:baseline; gap:14px; }
+h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:28px 0 10px; }
+.muted { color:var(--muted); } main { padding:0 28px 40px; max-width:1200px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.tile b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-variant-numeric:tabular-nums; }
+th { font-weight:600; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pass { color:var(--ok); } .blocked { color:var(--bad); font-weight:600; }
+.secret { filter: blur(5px); cursor:pointer; } .secret.shown { filter:none; }
+input { padding:6px 9px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); width:260px; }
+</style></head><body>
+<header><h1>mahlas</h1><span class="muted" id="sub"></span></header>
+<main>
+<div class="tiles" id="tiles"></div>
+<h2>Recent requests</h2>
+<table><thead><tr><th>time</th><th>route</th><th>model</th><th>sent</th><th>replacements</th><th>leak guard</th></tr></thead>
+<tbody id="reqs"></tbody></table>
+<h2>Mappings <span class="muted">(originals are blurred: click to show)</span></h2>
+<p><input id="q" placeholder="filter by pseudonym, category, source"></p>
+<table><thead><tr><th>original</th><th>sent as</th><th>category</th><th>source</th><th>match</th></tr></thead>
+<tbody id="maps"></tbody></table>
+<h2>Structured values</h2>
+<table><thead><tr><th>kind</th><th>original</th><th>sent as</th></tr></thead><tbody id="fakes"></tbody></table>
+</main>
+<script>
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const get = p => fetch('/_mahlas/api/' + p, {credentials:'same-origin'}).then(r => r.json());
+const secret = s => `<code class="secret" onclick="this.classList.toggle('shown')">${esc(s)}</code>`;
+let maps = [];
+function renderMaps() {
+  const q = document.getElementById('q').value.toLowerCase();
+  const rows = [];
+  for (const t of maps) {
+    const pairs = t.surfaces.length ? t.surfaces : [[t.term, '']];
+    for (const [o, a] of pairs) {
+      if (q && !(a.toLowerCase().includes(q) || t.category.includes(q) || t.source.includes(q))) continue;
+      rows.push(`<tr><td>${secret(o)}</td><td><code>${esc(a)}</code></td><td>${esc(t.category)}</td><td>${esc(t.source)}</td><td>${esc(t.mode)}</td></tr>`);
+    }
+  }
+  document.getElementById('maps').innerHTML = rows.slice(0, 2000).join('');
+}
+async function load() {
+  const s = await get('summary');
+  document.getElementById('sub').textContent = `policy ${s.mode} · session since ${new Date(s.started*1000).toLocaleTimeString()}`;
+  const r = s.replacements;
+  const tiles = [['requests', s.requests], ['blocked', s.blocked], ['terms replaced', r.term||0], ['secrets replaced', r.secret||0],
+    ['PII replaced', r.pii||0], ['policy terms', Object.values(s.terms).reduce((a,b)=>a+b,0)], ['unknown words', s.unknown_terms],
+    ['pseudonyms', s.aliases], ['learned safe', s.learned_safe]];
+  document.getElementById('tiles').innerHTML = tiles.map(([k,v]) => `<div class="tile"><span class="muted">${k}</span><b>${v}</b></div>`).join('');
+  const reqs = await get('requests?limit=100');
+  document.getElementById('reqs').innerHTML = reqs.map(e => `<tr><td>${new Date(e.time*1000).toLocaleTimeString()}</td>
+    <td>${esc(e.route)}</td><td>${esc(e.model||'')}</td><td>${e.bytes_out||'-'}</td>
+    <td>${esc(Object.entries(e.replacements||{}).map(([k,v])=>k+' '+v).join(', '))}</td>
+    <td class="${e.leak_guard==='blocked'?'blocked':'pass'}">${esc(e.leak_guard)}${e.hits?' ('+esc(e.hits.join(', '))+')':''}</td></tr>`).join('');
+  const m = await get('mappings');
+  maps = m.terms; renderMaps();
+  document.getElementById('fakes').innerHTML = m.fakes.map(f => `<tr><td>${esc(f.kind)}</td><td>${secret(f.original)}</td><td><code>${esc(f.fake)}</code></td></tr>`).join('')
+    + `<tr><td>secret</td><td class="muted">${m.secrets} value(s), in memory only</td><td><code>MAHLAS_SECRET_…</code></td></tr>`;
+}
+document.getElementById('q').addEventListener('input', renderMaps);
+load(); setInterval(load, 5000);
+</script></body></html>

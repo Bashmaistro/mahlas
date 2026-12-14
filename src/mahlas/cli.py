@@ -343,8 +343,8 @@ def eval_cmd(
 
 
 def build_app(root: Path, cfg: Config, proxy_cfg: ProxyConfig, *, record: Path | None = None,
-              passthrough: bool = False) -> tuple[Starlette, list[str]]:  # fmt: skip
-    """The proxy app for ``root``, plus human-readable notes about how it is set up."""
+              passthrough: bool = False) -> tuple[Starlette, list[str], str | None]:  # fmt: skip
+    """The proxy app for ``root``, notes about how it is set up, and the dashboard token."""
     from mahlas.proxy.app import create_app
     from mahlas.proxy.recorder import Recorder
 
@@ -364,8 +364,19 @@ def build_app(root: Path, cfg: Config, proxy_cfg: ProxyConfig, *, record: Path |
     if pipeline is not None and pipeline.worker is not None:
         background.append(pipeline.worker.run)
         notes.append(f"background classifier: {pipeline.worker.model_key} (local only)")
-    application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder, background=background)
-    return application, notes
+    dashboard = None
+    if pipeline is not None:
+        import secrets
+
+        from mahlas.proxy.dashboard import Dashboard
+
+        dashboard = Dashboard(
+            pipeline.t, root / ".mahlas" / "audit", secrets.token_urlsafe(18), mode=cfg.policy.mode
+        )
+    application = create_app(
+        proxy_cfg, pipeline=pipeline, recorder=recorder, background=background, dashboard=dashboard
+    )
+    return application, notes, dashboard.token if dashboard else None
 
 
 @app.command(
@@ -430,9 +441,11 @@ def claude(
             v.close()
 
     proxy_cfg = cfg.proxy.model_copy(update={"host": "127.0.0.1"})
-    application, notes = build_app(root, cfg, proxy_cfg)
+    application, notes, token = build_app(root, cfg, proxy_cfg)
     with ProxyServer(application) as server:
         typer.secho(f"mahlas: {server.url} -> {proxy_cfg.upstream}", fg="green", err=True)
+        if token:
+            notes.append(f"dashboard: {server.url}/_mahlas/?token={token}")
         for note in notes:
             typer.secho(f"  {note}", err=True)
         from mahlas.wrapper import child_env
@@ -561,9 +574,11 @@ def serve(
     bind_port = port or proxy_cfg.port or DEFAULT_SERVE_PORT
     if proxy_cfg.host not in {"127.0.0.1", "::1", "localhost"}:
         typer.secho(f"warning: binding to non-loopback address {proxy_cfg.host}", fg="yellow")
-    application, notes = build_app(
+    application, notes, token = build_app(
         Path.cwd(), cfg, proxy_cfg, record=record, passthrough=passthrough
     )
+    if token:
+        notes.append(f"dashboard: http://{proxy_cfg.host}:{bind_port}/_mahlas/?token={token}")
     mode = "passthrough" if passthrough else "pseudonymizing"
     typer.echo(f"mahlas ({mode}) on http://{proxy_cfg.host}:{bind_port} -> {proxy_cfg.upstream}")
     typer.echo(f"  export ANTHROPIC_BASE_URL=http://{proxy_cfg.host}:{bind_port}")

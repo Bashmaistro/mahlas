@@ -16,6 +16,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from mahlas.config import ProxyConfig
+from mahlas.proxy.dashboard import Dashboard
 from mahlas.proxy.errors import ProxyError, error_response, sse_error_event
 from mahlas.proxy.pipeline import IdentityPipeline, Pipeline, RequestContext
 from mahlas.proxy.recorder import Exchange, Recorder, redact_headers
@@ -84,6 +85,7 @@ def create_app(
     recorder: Recorder | None = None,
     client: httpx.AsyncClient | None = None,
     openai_client: httpx.AsyncClient | None = None,
+    dashboard: Dashboard | None = None,
     background: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
 ) -> Starlette:
     pipe: Pipeline = pipeline or IdentityPipeline()
@@ -198,7 +200,8 @@ def create_app(
             return error_response("internal error while reversing the response", "api_error")
         return Response(out, status_code=resp.status_code, headers=out_headers)
 
-    routes = [Route("/{path:path}", handle, methods=["GET", "POST", "PUT", "PATCH", "DELETE"])]
+    routes = dashboard.routes() if dashboard is not None else []
+    routes.append(Route("/{path:path}", handle, methods=["GET", "POST", "PUT", "PATCH", "DELETE"]))
     return Starlette(routes=routes, lifespan=lifespan)
 
 
