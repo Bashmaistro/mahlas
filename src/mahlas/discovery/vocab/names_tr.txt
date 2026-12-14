@@ -1,0 +1,28 @@
+# Common Turkish first names and surnames (person names are SENSITIVE).
+abdullah adem adnan ahmet akif alper alp altan anıl arda arif aslı aslıhan ata atakan aydın aybüke ayhan aylin aynur ayşe ayşegül aysel aysun aziz
+bahar bahri baran barış başak batuhan bayram begüm bekir belgin bengü berat berk berkay berke beril betül beyza bilal bilge birgül birol bora burak burcu burçin büşra bülent
+cafer celal cem cemal cemil cengiz cenk ceren ceyda cihan coşkun cüneyt
+çağan çağatay çağla çağrı çiğdem
+damla deniz derya dilara dilek dilşad doğa doğukan duygu dursun
+ebru ece eda ediz efe ekin ekrem elçin elif elvan emel emin emine emir emre engin enes erhan erkan erol ersin ertan ertuğrul esin esma esra eylül ezgi
+fadime fahri faruk fatih fatma fazıl ferhat feride feyza figen filiz fikret funda furkan
+gamze gizem gökay gökhan gökçe gönül görkem gülay gülşen gülsüm güler güven güzin
+hacer hakan hale halil halit hamdi hande harun hasan hatice havva hayati hayriye hazal hilal hülya hüseyin
+ibrahim ilayda ilhan ilker ilknur irem ismail işıl
+kaan kadir kâmil kemal kenan kerem kevser koray kubilay
+lale latif levent
+mahmut melek melike melis meltem mert merve mesut metin mehmet mihriban mine mustafa murat müge
+nazlı necati necla nedim nehir nermin nesrin neslihan nevin nihat nilay nilüfer nur nuray nurhan nurettin
+oğuz oğuzhan okan oktay onur orhan osman ozan
+ömer önder özge özgür özkan özlem
+pelin pınar
+ramazan recep reyhan rıza rukiye rüya
+sabri sadık safiye salih saliha seda sedat sefa selçuk selim selin sema semih semra senem serap serdar seren serkan sevda sevgi sevim sezgin sibel sinan sinem soner süleyman sümeyye
+şahin şebnem şenay şeyma şükrü şule
+taha talha tamer tarık taylan tolga tuba tuğba tuğçe tülay tuncay turgut tülin
+uğur ufuk ulaş utku ümit ümran
+vedat volkan
+yahya yakup yasemin yasin yavuz yeliz yeşim yiğit yunus yusuf yücel
+zafer zehra zeki zekiye zerrin zeynep ziya zübeyde
+# surnames
+acar akbaş akın aksoy aktaş akyüz altun altıntaş arıkan aslan avcı aydemir aydoğan baysal bozkurt bulut cengiz coşkun çakır çelik çetin çiftçi demir demirci demirel doğan durmaz duman eker erdem erdoğan eren ergün erol esen gök gökçe güler gültekin gündoğdu güneş günay güven ılgaz ışık kahraman kalkan kaplan kara karaca karakaya karataş kaya kayaalp keskin kılıç kılınç koç korkmaz kurt kuş metin oral oruç oktay ozan öz özbek özcan özdemir özer özgür özkan öztürk polat sarı sevim sezer şahin şen şimşek taş taşkın tekin temiz toprak tosun tunç turan türk uçar uysal ünal yalçın yaman yavuz yazıcı yıldırım yıldız yılmaz yiğit yüksel yurt

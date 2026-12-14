@@ -1,0 +1,17 @@
+# Common English first names and surnames (person names are SENSITIVE).
+aaron abigail adam adrian aiden alan albert alex alexander alexandra alice alison allison amanda amber amy andrea andrew angela anna anne anthony ashley austin
+barbara benjamin beth betty beverly brandon brenda brian brittany bruce bryan
+carl carlos carol caroline catherine charles charlotte cheryl chloe christian christina christine christopher cynthia
+daniel danielle david deborah debra denise dennis diana diane donald donna dorothy douglas dylan
+edward elizabeth emily emma eric ethan eugene evelyn
+frances frank gabriel gary george gerald gloria gregory
+hannah harold heather helen henry isabella
+jack jacob jacqueline james janet janice jason jeffrey jennifer jeremy jerry jessica joan john johnny jonathan jordan jose joseph joshua joyce juan judith judy julia julie justin
+karen katherine kathleen kathryn kayla keith kelly kenneth kevin kimberly kyle
+larry laura lauren linda lisa logan madison margaret maria marie marilyn martha mary matthew megan melissa michael michelle
+nancy natalie nathan nicholas nicole noah olivia
+pamela patricia patrick paul peter philip rachel ralph raymond rebecca richard robert roger ronald rose russell ruth ryan
+samantha samuel sandra sara sarah scott sean sharon shirley sophia stephanie stephen steven susan
+teresa terry theresa thomas timothy tyler victoria vincent virginia walter wayne william zachary
+# surnames
+anderson baker brown campbell carter clark collins cook davis edwards evans garcia gonzalez green hall harris hernandez hill jackson johnson jones king lee lewis lopez martin martinez miller mitchell moore morris murphy nelson parker perez phillips roberts robinson rodriguez sanchez scott smith stewart taylor thomas thompson turner walker white williams wilson wright young

@@ -1,0 +1,43 @@
+# Programming words, abbreviations and keywords that are never sensitive.
+abs acc ack addr admin agg alg alloc anon api apis app apps arg argc args argv arr asm assert async attr attrs auth authn authz avg await
+backend bak bg bin bitmap bitmask bool boolean btn btns buf bufs builtin bytearray
+calc cb cfg cfgs changelog charset chk cli clr cmd cmds cmp cnt col cols concat config configs const consts conv coord coords cpu cpp cpus crud css csrf csv ctl ctor ctrl ctx cur cwd
+db dbg dbs dec decl def defs del deps deque deref desc dest dev devs dict diff dir dirs dist dll dlls dns doc docs dom dst dto dtos dyn
+elif elem elems enum enums env envs eof eol err errno errs esc eval evt exe exec expr exprs ext
+fd fds fifo fmt fn fns func funcs fwd
+gc gen getter gid gpu gql grpc gui gz gzip
+hdr hdrs hex hmac href html http https
+iam idx ids iface impl impls inc init inits int ints io ioc ip ips iter iters
+jpg js json jsx jwt
+kafka kb kv kwarg kwargs
+lang lbl len lhs lib libs linq lint lng loc localhost lookup lru lte
+malloc max md memcache mgr mid middleware min misc mkdir mod mods msg msgs mut mutex mvc mysql
+namespace nav nginx nil noop npm ns nullable num nums
+oauth obj objs oidc ok opt opts orm os otp
+param params parsers pb pdf perf pid pkg pkgs png pos postgres postgresql pq prev proc procs prod prop props proto protobuf ptr ptrs pwd py
+qa qty queryable
+rbac readme realloc redis ref refs regex repo repos req reqs res resp rgb rhs rm rpc rx
+sdk sec seq sql sqlite src srv ssh ssl std stderr stdin stdout str strs struct structs sub svc svg sync sys
+tbl tcp tdd tmp todo tok toks tsx ttl tx txn txt typeof
+ui uid uint uri url urls usr utc utf util utils uuid
+val vals var vars vec vm vue
+wasm ws www
+xhr xml xss
+yaml yml
+zip
+# language keywords and common library vocabulary
+abstract readonly sealed override virtual void unsafe volatile extern implicit explicit operator internal protected private public static
+lambda yield nonlocal elif except finally raise pass
+func chan goroutine defer fallthrough
+fn impl trait mut crate pub
+typedef sizeof struct union inline constexpr nullptr noexcept decltype
+instanceof typeof keyof infer satisfies
+println printf sprintf fprintf
+dotnet csproj sln nuget netcore aspnet blazor razor
+django flask fastapi pydantic sqlalchemy numpy pandas pytest asyncio
+react redux nextjs vite webpack eslint prettier jest vitest tailwind
+spring maven gradle junit lombok hibernate
+kubernetes kubectl docker dockerfile helm terraform ansible nginx
+github gitlab bitbucket jira confluence slack
+newtonsoft serilog automapper dapper xunit nunit mstest moq polly mediatr
+mahlas secret
