@@ -4,8 +4,8 @@
 
 | Milestone | Status |
 |---|---|
-| M0 Transparent proxy and recorder | in progress |
-| M1 Core engine with manual policy | not started |
+| M0 Transparent proxy and recorder | code done; day-1 answers pending a human run |
+| M1 Core engine with manual policy | in progress |
 | M2 Discovery | not started |
 | M3 Local LLM | not started |
 | M4 UX and trust | not started |
