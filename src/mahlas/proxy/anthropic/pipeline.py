@@ -1,4 +1,7 @@
-"""The pseudonymizing pipeline for the Anthropic Messages API."""
+"""The pseudonymizing pipeline. Protocol specifics live in adapters:
+Anthropic Messages (``messages``, ``count_tokens``) and OpenAI-compatible Chat
+Completions (``openai_chat``). Leak guard, audit, caching and the re-walk are shared.
+"""
 
 from __future__ import annotations
 
@@ -6,13 +9,17 @@ import json
 import logging
 import uuid
 from collections import Counter
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any, Protocol
 
 from mahlas.audit.log import AuditLog
 from mahlas.core.transform import PLACEHOLDER_PREFIX, Transformer
+from mahlas.proxy.anthropic import walk as anthropic_walk
 from mahlas.proxy.anthropic.stream import SSEReverser
-from mahlas.proxy.anthropic.walk import MediaBlocked, RequestWalker, egress_strings, reverse_message
+from mahlas.proxy.anthropic.walk import MediaBlocked, RequestWalker, reverse_message
 from mahlas.proxy.errors import ProxyError
+from mahlas.proxy.openai import walk as openai_walk
+from mahlas.proxy.openai.stream import ChatSSEReverser
 from mahlas.proxy.pipeline import RequestContext, StreamReverser
 from mahlas.vault.store import Vault
 
@@ -44,9 +51,70 @@ def inject_note(body: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+Fn = Callable[[str], str]
+
+
+class Adapter(Protocol):
+    def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
+        """Forward-transform a request body; returns it and the media block count."""
+        ...
+
+    def inject_note(self, body: dict[str, Any]) -> dict[str, Any]: ...
+
+    def egress_strings(self, body: Any) -> Iterator[str]: ...
+
+    def reverse(self, data: Any, fn: Fn) -> Any: ...
+
+    def stream_reverser(self, t: Transformer) -> StreamReverser: ...
+
+
+class AnthropicAdapter:
+    def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
+        w = RequestWalker(fn, media_policy)
+        return w.walk(data), w.media_seen
+
+    def inject_note(self, body: dict[str, Any]) -> dict[str, Any]:
+        return inject_note(body)
+
+    def egress_strings(self, body: Any) -> Iterator[str]:
+        return anthropic_walk.egress_strings(body)
+
+    def reverse(self, data: Any, fn: Fn) -> Any:
+        return reverse_message(data, fn)
+
+    def stream_reverser(self, t: Transformer) -> StreamReverser:
+        return SSEReverser(t)
+
+
+class OpenAIChatAdapter:
+    def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
+        w = openai_walk.ChatRequestWalker(fn, media_policy)
+        return w.walk(data), w.media_seen
+
+    def inject_note(self, body: dict[str, Any]) -> dict[str, Any]:
+        return openai_walk.inject_note(body, INJECT_NOTE)
+
+    def egress_strings(self, body: Any) -> Iterator[str]:
+        return openai_walk.egress_strings(body)
+
+    def reverse(self, data: Any, fn: Fn) -> Any:
+        return openai_walk.reverse_chat(data, fn)
+
+    def stream_reverser(self, t: Transformer) -> StreamReverser:
+        return ChatSSEReverser(t)
+
+
+ADAPTERS: dict[str, Adapter] = {
+    "messages": AnthropicAdapter(),
+    "count_tokens": AnthropicAdapter(),
+    "openai_chat": OpenAIChatAdapter(),
+}
+
+
 class _Context:
-    def __init__(self, pipe: AnthropicPipeline, egress: bytes) -> None:
+    def __init__(self, pipe: PseudonymizingPipeline, adapter: Adapter, egress: bytes) -> None:
         self.pipe = pipe
+        self.adapter = adapter
         self.egress = egress
 
     def reverse_body(self, body: bytes, status: int) -> bytes:
@@ -54,16 +122,16 @@ class _Context:
             data = json.loads(body)
         except ValueError:
             return body
-        out = _dumps(reverse_message(data, self.pipe.t.reverse))
+        out = _dumps(self.adapter.reverse(data, self.pipe.t.reverse))
         self.pipe.flush()
         return out
 
     def stream_reverser(self) -> StreamReverser:
-        return _FlushingStream(SSEReverser(self.pipe.t), self.pipe)
+        return _FlushingStream(self.adapter.stream_reverser(self.pipe.t), self.pipe)
 
 
 class _FlushingStream:
-    def __init__(self, inner: SSEReverser, pipe: AnthropicPipeline) -> None:
+    def __init__(self, inner: StreamReverser, pipe: PseudonymizingPipeline) -> None:
         self.inner = inner
         self.pipe = pipe
 
@@ -76,7 +144,7 @@ class _FlushingStream:
         return out
 
 
-class AnthropicPipeline:
+class PseudonymizingPipeline:
     def __init__(
         self,
         t: Transformer,
@@ -105,6 +173,9 @@ class AnthropicPipeline:
             raise ProxyError("request body is not JSON", "invalid_request_error") from e
         if not isinstance(data, dict):
             raise ProxyError("request body is not a JSON object", "invalid_request_error")
+        adapter = ADAPTERS.get(route)
+        if adapter is None:
+            raise ProxyError(f"no adapter for route {route}", "api_error")
 
         counts: Counter[str] = Counter()
 
@@ -131,28 +202,27 @@ class AnthropicPipeline:
         for _attempt in range(2):
             counts.clear()
             epoch = self.t.epoch
-            walker = RequestWalker(fwd, self.media_policy)
             try:
-                out = walker.walk(data)
+                out, media_seen = adapter.walk(data, fwd, self.media_policy)
             except MediaBlocked as e:
                 raise ProxyError(
                     f"{e.args[0]} content is blocked by media_policy", "invalid_request_error"
                 ) from e
             if self.t.epoch == epoch:
                 break
-        if walker.media_seen:
-            log.warning("request %s: %d media block(s)", request_id, walker.media_seen)
+        if media_seen:
+            log.warning("request %s: %d media block(s)", request_id, media_seen)
         if self.add_note:
-            out = inject_note(out)
+            out = adapter.inject_note(out)
 
-        hits = sorted({h for s in egress_strings(out) for h in self.t.leaks(s)})
+        hits = sorted({h for s in adapter.egress_strings(out) for h in self.t.leaks(s)})
         entry: dict[str, Any] = {
             "id": request_id,
             "route": route,
             "model": data.get("model"),
             "bytes_in": len(body),
             "replacements": dict(counts),
-            "media_blocks": walker.media_seen,
+            "media_blocks": media_seen,
         }
         if hits:
             if self.audit:
@@ -166,4 +236,7 @@ class AnthropicPipeline:
         self.flush()
         if self.audit:
             self.audit.write({**entry, "bytes_out": len(egress), "leak_guard": "pass"}, egress)
-        return _Context(self, egress)
+        return _Context(self, adapter, egress)
+
+
+AnthropicPipeline = PseudonymizingPipeline

@@ -25,7 +25,10 @@ log = logging.getLogger("mahlas.proxy")
 TRANSFORM_ROUTES = {
     "/v1/messages": "messages",
     "/v1/messages/count_tokens": "count_tokens",
+    "/v1/chat/completions": "openai_chat",
+    "/chat/completions": "openai_chat",
 }
+OPENAI_ROUTES = frozenset({"openai_chat"})
 
 
 def classify(method: str, path: str) -> str:
@@ -37,20 +40,44 @@ def classify(method: str, path: str) -> str:
     return "unknown"
 
 
+def family(kind: str, headers: Any) -> str:
+    """``anthropic`` or ``openai``: which upstream a request goes to. ``/v1/models``
+    exists in both APIs: a Bearer token without ``anthropic-version`` or ``x-api-key``
+    is an OpenAI client; anything else goes to Anthropic, as before."""
+    if kind.startswith("transform:"):
+        return "openai" if kind.split(":", 1)[1] in OPENAI_ROUTES else "anthropic"
+    openai_like = (
+        "authorization" in headers
+        and "anthropic-version" not in headers
+        and "x-api-key" not in headers
+    )
+    return "openai" if openai_like else "anthropic"
+
+
+def upstream_path(path: str, fam: str) -> str:
+    """OpenAI clients configured without ``/v1`` call ``/chat/completions``."""
+    if fam == "openai" and not path.startswith("/v1/"):
+        return "/v1" + path
+    return path
+
+
 def create_app(
     config: ProxyConfig,
     *,
     pipeline: Pipeline | None = None,
     recorder: Recorder | None = None,
     client: httpx.AsyncClient | None = None,
+    openai_client: httpx.AsyncClient | None = None,
     background: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
 ) -> Starlette:
     pipe: Pipeline = pipeline or IdentityPipeline()
     state: dict[str, httpx.AsyncClient] = {}
 
+    given = {"anthropic": client, "openai": openai_client}
+    urls = {"anthropic": config.upstream, "openai": config.openai_upstream}
+
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
-        state["client"] = client or make_client(config.upstream)
         tasks: list[asyncio.Task[None]] = [asyncio.create_task(job()) for job in background]
         try:
             yield
@@ -58,13 +85,15 @@ def create_app(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            if client is None:
-                await state["client"].aclose()
+            for fam, cl in state.items():
+                if given[fam] is None:
+                    await cl.aclose()
+            state.clear()
 
-    def get_client() -> httpx.AsyncClient:
-        if "client" not in state:  # app used without lifespan (tests)
-            state["client"] = client or make_client(config.upstream)
-        return state["client"]
+    def get_client(fam: str) -> httpx.AsyncClient:
+        if fam not in state:  # created lazily, one per upstream family
+            state[fam] = given[fam] or make_client(urls[fam])
+        return state[fam]
 
     async def handle(request: Request) -> Response:
         path = request.url.path
@@ -106,10 +135,11 @@ def create_app(
         if ex:
             ex.egress_body = ctx.egress
 
-        cl = get_client()
+        fam = family(kind, request.headers)
+        cl = get_client(fam)
         upstream_req = cl.build_request(
             request.method,
-            path,
+            upstream_path(path, fam),
             params=httpx.QueryParams(request.url.query),
             headers=fwd_headers,
             content=ctx.egress if ctx.egress else None,

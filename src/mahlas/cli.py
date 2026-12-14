@@ -567,6 +567,10 @@ def serve(
     mode = "passthrough" if passthrough else "pseudonymizing"
     typer.echo(f"mahlas ({mode}) on http://{proxy_cfg.host}:{bind_port} -> {proxy_cfg.upstream}")
     typer.echo(f"  export ANTHROPIC_BASE_URL=http://{proxy_cfg.host}:{bind_port}")
+    typer.echo(
+        f"  export OPENAI_BASE_URL=http://{proxy_cfg.host}:{bind_port}/v1"
+        f"   # OpenAI-compatible clients -> {proxy_cfg.openai_upstream}"
+    )
     for note in notes:
         typer.echo(f"  {note}")
     uvicorn.run(application, host=proxy_cfg.host, port=bind_port, log_level="warning")

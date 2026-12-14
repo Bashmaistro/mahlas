@@ -17,6 +17,7 @@ class ProxyConfig(_Section):
     host: str = "127.0.0.1"
     port: int = 0
     upstream: str = "https://api.anthropic.com"
+    openai_upstream: str = "https://api.openai.com"  # for OpenAI-compatible clients
     unknown_endpoint_policy: Literal["block", "passthrough-if-no-body"] = "block"
     media_policy: Literal["block", "warn", "allow"] = "warn"
     inject_note: bool = True
