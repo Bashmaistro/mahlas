@@ -59,8 +59,9 @@ async def refine(
     out = LLMPassReport()
     cache = vault.llm_verdicts(model)
     unknown = [d for d in report.decisions if d.decision == "unknown"]
-    todo = [d for d in unknown if d.norm not in cache]
-    out.cached = len(unknown) - len(todo)
+    weak = [d for d in report.decisions if d.source == "vocab-weak"]
+    todo = [d for d in unknown + weak if d.norm not in cache]
+    out.cached = len(unknown) + len(weak) - len(todo)
     items = [TermInput(d.surface, [snip for _, _, snip in vault.contexts(d.norm)]) for d in todo]
     verdicts = await classifier.classify_terms(items)
     vault.put_llm_verdicts(
@@ -68,6 +69,12 @@ async def refine(
     )
     out.classified = len(verdicts)
     cache.update({n: (v.sensitive, v.category, v.confidence) for n, v in verdicts.items()})
+
+    for d in weak:  # upgrade-only: a model can make a weak word SENSITIVE, nothing else
+        hit = cache.get(d.norm)
+        if hit is not None and hit[0] and hit[2] >= threshold:
+            d.decision, d.category, d.source = "sensitive", hit[1], "llm"
+            out.to_sensitive += 1
 
     by_norm = {d.norm: d for d in report.decisions}
     for d in unknown:

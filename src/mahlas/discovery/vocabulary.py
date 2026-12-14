@@ -75,8 +75,8 @@ class Vocabulary:
         en = {ascii_fold(w) for w in _top_by_zipf("en", en_zipf)}
         tr = {ascii_fold(w) for w in _top_by_zipf("tr", tr_zipf)}
         self.keywords = {ascii_fold(w) for w in _read("programming.txt")}
-        stdlib = {ascii_fold(w) for w in _read("programming_stdlib.txt")}
-        self.en = en | self.keywords | stdlib
+        self.stdlib = {ascii_fold(w) for w in _read("programming_stdlib.txt")}
+        self.en = en | self.keywords | self.stdlib
         self.tr = tr
         self.words = self.en | self.tr
         self.names = {ascii_fold(w) for w in _read("names_tr.txt") + _read("names_en.txt")}
@@ -120,6 +120,30 @@ class Vocabulary:
     def is_safe(self, norm: str) -> bool:
         """An ordinary word that is not a person name."""
         return not self.is_name(norm) and self.is_word(norm)
+
+    def zipf(self, norm: str) -> float:
+        return _zipf(norm)
+
+    def is_weak(self, norm: str, below: float) -> bool:
+        """SAFE, but only weakly: known through suffix stripping alone, or rarer than
+        ``below`` (place names, surnames, words used as codenames: *Poyraz*, *Gebze*).
+        A local model may review these and upgrade them to SENSITIVE."""
+        if below <= 0 or not self.is_safe(norm):
+            return False
+        a = ascii_fold(norm)
+        if a in self.keywords or a in self.stdlib:
+            return False
+        if a not in self.words:
+            return True  # stem-derived: brand-like compounds (Ledgerly, Kredimatik)
+        return self.zipf(norm) < below
+
+
+@lru_cache(maxsize=200_000)
+def _zipf(norm: str) -> float:
+    import wordfreq
+
+    forms = {norm, ascii_fold(norm)}
+    return max(wordfreq.zipf_frequency(f, lang) for f in forms for lang in ("en", "tr"))
 
 
 @lru_cache(maxsize=4)

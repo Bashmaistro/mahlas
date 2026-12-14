@@ -51,6 +51,7 @@ class LLMConfig(_Section):
     max_contexts: int = 3
     concurrency: int = 2
     confidence_threshold: float = 0.7
+    review_below_zipf: float = 4.0  # weakly-SAFE words the model may upgrade; 0 disables
     allow_remote: bool = False
     timeout_s: float = 300.0
 

@@ -90,13 +90,15 @@ def _snippet(line: str, start: int) -> str:
 
 class Scanner:
     def __init__(self, root: Path, vault: Vault, vocab: Vocabulary, *, min_term_len: int = 3,
-                 exclude: Iterable[str] = (), user: TermsFile | None = None) -> None:  # fmt: skip
+                 exclude: Iterable[str] = (), user: TermsFile | None = None,
+                 review_below_zipf: float = 4.0) -> None:  # fmt: skip
         self.root = root
         self.vault = vault
         self.vocab = vocab
         self.min_term_len = min_term_len
         self.exclude = list(exclude)
         self.user = user or TermsFile()
+        self.review_below_zipf = review_below_zipf
         self._candidate: dict[str, bool] = {}
 
     def is_candidate(self, norm: str) -> bool:
@@ -105,7 +107,9 @@ class Scanner:
             c = (
                 len(norm) >= self.min_term_len
                 and not norm.isdigit()
-                and not self.vocab.is_safe(norm)
+                and (
+                    not self.vocab.is_safe(norm) or self.vocab.is_weak(norm, self.review_below_zipf)
+                )
             )
             self._candidate[norm] = c
         return c
@@ -245,6 +249,9 @@ class Scanner:
                 out.append(Decision(norm, surface, "sensitive", "person", "gazetteer", count))
             elif norm in dep_safe:
                 out.append(Decision(norm, surface, "safe", "public_lib", "manifest", count))
+            elif self.vocab.is_safe(norm):
+                # A rare or suffix-derived word: SAFE, but a local model may upgrade it.
+                out.append(Decision(norm, surface, "safe", "generic", "vocab-weak", count))
             else:
                 out.append(Decision(norm, surface, "unknown", "other", "scan", count))
         # Identities that never appear in files still protect paths and prompts.

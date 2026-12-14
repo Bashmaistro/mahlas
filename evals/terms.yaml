@@ -1,0 +1,127 @@
+# Labeled terms for `mahlas eval` (ARCHITECTURE §9.5). All organisations, products and
+# codenames are fictional; person names are common first names/surnames, not real people.
+# sensitive: must be pseudonymized. Contexts look like what `mahlas scan` stores.
+items:
+# ---------------------------------------------------------------- organisations (EN)
+- {term: Globex, sensitive: true, category: org, lang: en, contexts: ["namespace Globex.Billing.Api;", "// Copyright Globex Corporation"]}
+- {term: Initrode, sensitive: true, category: org, lang: en, contexts: ["INITRODE_SFTP_HOST = os.environ['INITRODE_SFTP_HOST']", "class InitrodeInvoiceImporter:"]}
+- {term: Veridian, sensitive: true, category: org, lang: en, contexts: ["Partner feed from Veridian Health, see contract VH-22", "veridian_patient_export.csv"]}
+- {term: Hooli, sensitive: true, category: org, lang: en, contexts: ["git@git.hooli-internal.net:payments/core.git", "HooliSsoProvider"]}
+- {term: Brightwell, sensitive: true, category: org, lang: en, contexts: ["Brightwell Capital requires daily reconciliation", "brightwell_recon_job"]}
+- {term: Northpeak, sensitive: true, category: org, lang: en, contexts: ["com.northpeak.logistics.routing", "NorthpeakRouteOptimizer"]}
+- {term: Quillstone, sensitive: true, category: org, lang: en, contexts: ["QuillstoneClient(api_base='https://api.quillstone.io')", "# client: Quillstone Insurance"]}
+# ---------------------------------------------------------------- organisations (TR)
+- {term: Anadolubank, sensitive: true, category: org, lang: tr, contexts: ["namespace Anadolubank.KrediKarti.Servis;", "// Anadolubank entegrasyonu için müşteri numarası zorunlu"]}
+- {term: Yıldızsoft, sensitive: true, category: org, lang: tr, contexts: ["Yıldızsoft lisans anahtarı her ay yenilenir", "yildizsoft-agent"]}
+- {term: Karadenizsigorta, sensitive: true, category: org, lang: tr, contexts: ["KaradenizSigortaPoliceServisi", "karadenizsigorta_police_aktarim"]}
+- {term: Ege, sensitive: true, category: org, lang: tr, contexts: ["EgeLojistikEntegrasyonu: Ege Lojistik depo kodları"]}
+- {term: Marmaratel, sensitive: true, category: org, lang: tr, contexts: ["MARMARATEL_SMS_KEY", "Marmaratel SMS gateway üzerinden OTP gönder"]}
+- {term: Toroslar, sensitive: true, category: org, lang: tr, contexts: ["ToroslarHoldingRaporu", "// Toroslar Holding için aylık rapor"]}
+# ---------------------------------------------------------------- products / services
+- {term: Ledgerly, sensitive: true, category: product, lang: en, contexts: ["Ledgerly v3 migration plan", "class LedgerlyPostingEngine"]}
+- {term: Paywise, sensitive: true, category: product, lang: en, contexts: ["paywise-checkout-web", "PaywiseRefundHandler"]}
+- {term: Trackora, sensitive: true, category: product, lang: en, contexts: ["Trackora mobile app crashes on login", "trackora_push_service"]}
+- {term: Hesapix, sensitive: true, category: product, lang: tr, contexts: ["Hesapix müşteri portalı", "HesapixFaturaServisi"]}
+- {term: Kredimatik, sensitive: true, category: product, lang: tr, contexts: ["KredimatikBasvuruController", "Kredimatik ön onay limiti"]}
+- {term: Siparisgo, sensitive: true, category: product, lang: tr, contexts: ["siparisgo-api", "SiparisgoKuryeAtama"]}
+- {term: Mavipay, sensitive: true, category: product, lang: tr, contexts: ["MAVIPAY_MERCHANT_ID", "Mavipay cüzdan bakiyesi"]}
+# ---------------------------------------------------------------- codenames
+- {term: Bluefin, sensitive: true, category: codename, lang: en, contexts: ["BLUEFIN_ROLLOUT_PCT = 15", "# Project Bluefin: replace the legacy batch"]}
+- {term: Nightjar, sensitive: true, category: codename, lang: en, contexts: ["feature flag nightjar_v2", "Nightjar migration owners"]}
+- {term: Zephyrion, sensitive: true, category: codename, lang: en, contexts: ["ZephyrionScheduler", "zephyrion phase 3"]}
+- {term: Kasırga, sensitive: true, category: codename, lang: tr, contexts: ["KASIRGA_AKTIF = True  # Kasırga projesi faz 2", "kasirga_kampanya_motoru"]}
+- {term: Poyraz, sensitive: true, category: codename, lang: tr, contexts: ["Poyraz projesi: eski ödeme altyapısını kapat", "PoyrazGecisJob"]}
+- {term: Martı, sensitive: true, category: codename, lang: tr, contexts: ["MARTI_FLAG", "// Martı lansmanından önce kapat"]}
+- {term: Tufanx, sensitive: true, category: codename, lang: tr, contexts: ["TufanxPilot bölgeleri", "tufanx_canary"]}
+# ---------------------------------------------------------------- people
+- {term: Berkcan, sensitive: true, category: person, lang: tr, contexts: ["// TODO(Berkcan): limit kontrolünü geri al", "Berkcan'a sor"]}
+- {term: Doğukan, sensitive: true, category: person, lang: tr, contexts: ["Reviewed-by: Doğukan Ersoy", "dogukan.ersoy"]}
+- {term: Ersoy, sensitive: true, category: person, lang: tr, contexts: ["Reviewed-by: Doğukan Ersoy"]}
+- {term: Gülnihal, sensitive: true, category: person, lang: tr, contexts: ["Gülnihal Hanım'ın onayı gerekli", "owner: gulnihal"]}
+- {term: Karabulut, sensitive: true, category: person, lang: tr, contexts: ["Author: Mert Karabulut", "mkarabulut"]}
+- {term: mkarabulut, sensitive: true, category: person, lang: tr, contexts: ["Author: Mert Karabulut <mkarabulut@corp.example>", "assignee: mkarabulut"]}
+- {term: Tunahan, sensitive: true, category: person, lang: tr, contexts: ["Tunahan Bey tatilde, yerine Selin bakıyor"]}
+- {term: Kowalczyk, sensitive: true, category: person, lang: en, contexts: ["Author: Anna Kowalczyk", "# ask Kowalczyk about the retry budget"]}
+- {term: jdoerr, sensitive: true, category: person, lang: en, contexts: ["CODEOWNERS: /billing @jdoerr", "jdoerr approved"]}
+- {term: Priyanka, sensitive: true, category: person, lang: en, contexts: ["// Priyanka: keep this until Q3", "priyanka.r"]}
+- {term: Okonkwo, sensitive: true, category: person, lang: en, contexts: ["Signed-off-by: Chidi Okonkwo"]}
+- {term: Fitzgerald, sensitive: true, category: person, lang: en, contexts: ["Fitzgerald owns the payroll export"]}
+# ---------------------------------------------------------------- internal hosts / locations
+- {term: corpnet, sensitive: true, category: domain, lang: en, contexts: ["https://wiki.corpnet.lan/payments", "ldap://dc1.corpnet.lan"]}
+- {term: gbxprod, sensitive: true, category: domain, lang: en, contexts: ["db01.gbxprod.internal", "GBXPROD_REDIS_URL"]}
+- {term: ankdc, sensitive: true, category: domain, lang: tr, contexts: ["vm-ankdc-12.local", "ANKDC yedek veri merkezi"]}
+- {term: Levent, sensitive: true, category: location, lang: tr, contexts: ["LeventSubesiKasaRaporu", "Levent şubesi kasa kapanışı"]}
+- {term: Gebze, sensitive: true, category: location, lang: tr, contexts: ["Gebze deposu stok sayımı", "GEBZE_DEPO_ID = 4"]}
+# ---------------------------------------------------------------- public libraries / tools (EN)
+- {term: Newtonsoft, sensitive: false, category: public_lib, lang: en, contexts: ["using Newtonsoft.Json;"]}
+- {term: Automapper, sensitive: false, category: public_lib, lang: en, contexts: ["services.AddAutoMapper(typeof(Startup));"]}
+- {term: mypy, sensitive: false, category: public_lib, lang: en, contexts: ["# type: ignore  # mypy can't infer this", "[tool.mypy]"]}
+- {term: pygments, sensitive: false, category: public_lib, lang: en, contexts: ["from pygments.lexers import PythonLexer"]}
+- {term: lodash, sensitive: false, category: public_lib, lang: en, contexts: ["import debounce from 'lodash/debounce';"]}
+- {term: Hangfire, sensitive: false, category: public_lib, lang: en, contexts: ["BackgroundJob.Enqueue(() => Hangfire.Console.WriteLine())", "UseHangfireDashboard()"]}
+- {term: Mediatr, sensitive: false, category: public_lib, lang: en, contexts: ["using MediatR;", "IRequestHandler"]}
+- {term: Kubectl, sensitive: false, category: public_lib, lang: en, contexts: ["kubectl rollout status deploy/api"]}
+- {term: Grafana, sensitive: false, category: public_lib, lang: en, contexts: ["Grafana dashboard id 4271"]}
+- {term: Sqlalchemy, sensitive: false, category: public_lib, lang: en, contexts: ["from sqlalchemy.orm import Session"]}
+- {term: Typeshed, sensitive: false, category: public_lib, lang: en, contexts: ["stubs copied from typeshed"]}
+- {term: Webpack, sensitive: false, category: public_lib, lang: en, contexts: ["webpack.config.js"]}
+- {term: Pydantic, sensitive: false, category: public_lib, lang: en, contexts: ["from pydantic import BaseModel"]}
+- {term: Keycloak, sensitive: false, category: public_lib, lang: en, contexts: ["KEYCLOAK_REALM=master", "keycloak admin console"]}
+- {term: Stripe, sensitive: false, category: public_lib, lang: en, contexts: ["stripe.PaymentIntent.create(amount=1000)"]}
+- {term: Twilio, sensitive: false, category: public_lib, lang: en, contexts: ["from twilio.rest import Client"]}
+- {term: Elasticsearch, sensitive: false, category: public_lib, lang: en, contexts: ["ELASTICSEARCH_HOSTS=http://localhost:9200"]}
+- {term: Serde, sensitive: false, category: public_lib, lang: en, contexts: ["#[derive(Serialize, Deserialize)] // serde"]}
+- {term: Tokio, sensitive: false, category: public_lib, lang: en, contexts: ["#[tokio::main]"]}
+- {term: Nginx, sensitive: false, category: public_lib, lang: en, contexts: ["nginx -s reload"]}
+# ---------------------------------------------------------------- programming jargon
+- {term: rprimitive, sensitive: false, category: generic, lang: en, contexts: ["def is_rprimitive(rtype: RType) -> bool:"]}
+- {term: bygroups, sensitive: false, category: generic, lang: en, contexts: ["(r'(def)(\\s+)', bygroups(Keyword, Whitespace))"]}
+- {term: lvalue, sensitive: false, category: generic, lang: en, contexts: ["def analyze_lvalue(self, lval: Lvalue) -> None:"]}
+- {term: rvalue, sensitive: false, category: generic, lang: en, contexts: ["rvalue = self.accept(s.rvalue)"]}
+- {term: defn, sensitive: false, category: generic, lang: en, contexts: ["def visit_func_def(self, defn: FuncDef) -> None:"]}
+- {term: ssize, sensitive: false, category: generic, lang: en, contexts: ["Py_ssize_t len = PyList_GET_SIZE(list);"]}
+- {term: tvar, sensitive: false, category: generic, lang: en, contexts: ["for tvar in defn.type_vars:"]}
+- {term: nodeid, sensitive: false, category: generic, lang: en, contexts: ["item.nodeid.split('::')"]}
+- {term: dtype, sensitive: false, category: generic, lang: en, contexts: ["np.zeros(3, dtype=np.float32)"]}
+- {term: renderable, sensitive: false, category: generic, lang: en, contexts: ["console.print(renderable)"]}
+- {term: supertype, sensitive: false, category: generic, lang: en, contexts: ["join with the supertype of both"]}
+- {term: unmarshal, sensitive: false, category: generic, lang: en, contexts: ["json.Unmarshal(body, &req)"]}
+- {term: upsert, sensitive: false, category: generic, lang: en, contexts: ["UpsertCustomerAsync(customer)"]}
+- {term: idempotency, sensitive: false, category: generic, lang: en, contexts: ["Idempotency-Key header is required"]}
+- {term: debounce, sensitive: false, category: generic, lang: en, contexts: ["const onInput = debounce(search, 300)"]}
+- {term: oneof, sensitive: false, category: generic, lang: en, contexts: ["oneof payload { Order order = 1; }"]}
+- {term: kwonly, sensitive: false, category: generic, lang: en, contexts: ["kwonly_args = [a for a in args if a.kind == ARG_NAMED]"]}
+- {term: Nullable, sensitive: false, category: generic, lang: en, contexts: ["<Nullable>enable</Nullable>"]}
+- {term: Readonly, sensitive: false, category: generic, lang: en, contexts: ["readonly string _name;"]}
+- {term: Middleware, sensitive: false, category: generic, lang: en, contexts: ["app.UseMiddleware<RequestLoggingMiddleware>()"]}
+- {term: CQRS, sensitive: false, category: generic, lang: en, contexts: ["CQRS command handlers live in Application/Commands"]}
+- {term: Hashset, sensitive: false, category: generic, lang: en, contexts: ["var seen = new HashSet<string>();"]}
+# ---------------------------------------------------------------- Turkish generic words (often without diacritics)
+- {term: raporlayici, sensitive: false, category: generic, lang: tr, contexts: ["AylikRaporlayici sınıfı"]}
+- {term: musterino, sensitive: false, category: generic, lang: tr, contexts: ["var musteriNo = istek.MusteriNo;"]}
+- {term: siparisler, sensitive: false, category: generic, lang: tr, contexts: ["GetSiparislerAsync(musteriId)"]}
+- {term: odemeler, sensitive: false, category: generic, lang: tr, contexts: ["bekleyen odemeler listesi"]}
+- {term: kullanicilar, sensitive: false, category: generic, lang: tr, contexts: ["SELECT * FROM kullanicilar WHERE aktif = 1"]}
+- {term: tutari, sensitive: false, category: generic, lang: tr, contexts: ["faturaTutari = tutar * 1.2"]}
+- {term: kampanyalar, sensitive: false, category: generic, lang: tr, contexts: ["aktif kampanyalar önbellekten okunur"]}
+- {term: dogrulama, sensitive: false, category: generic, lang: tr, contexts: ["SmsDogrulamaKodu", "dogrulama kodu 3 dakika geçerli"]}
+- {term: gecersiz, sensitive: false, category: generic, lang: tr, contexts: ["throw new Exception(\"Geçersiz TC kimlik no\")", "gecersizIstek"]}
+- {term: islemler, sensitive: false, category: generic, lang: tr, contexts: ["GunlukIslemlerRaporu"]}
+- {term: kurye, sensitive: false, category: generic, lang: tr, contexts: ["KuryeAtamaServisi"]}
+- {term: fatura, sensitive: false, category: generic, lang: tr, contexts: ["EFaturaGonder(fatura)"]}
+- {term: sube, sensitive: false, category: generic, lang: tr, contexts: ["SubeKodu", "şube kodu 4 haneli"]}
+- {term: yetkilendirme, sensitive: false, category: generic, lang: tr, contexts: ["YetkilendirmeFiltresi"]}
+- {term: zamanlayici, sensitive: false, category: generic, lang: tr, contexts: ["GeceZamanlayici çalışmadı"]}
+- {term: bakiye, sensitive: false, category: generic, lang: tr, contexts: ["yetersiz bakiye hatası"]}
+- {term: tahsilat, sensitive: false, category: generic, lang: tr, contexts: ["TahsilatKuyrugu"]}
+- {term: aktarim, sensitive: false, category: generic, lang: tr, contexts: ["VeriAktarimJob"]}
+- {term: onaylandi, sensitive: false, category: generic, lang: tr, contexts: ["Durum = SiparisDurum.Onaylandi"]}
+- {term: iptal, sensitive: false, category: generic, lang: tr, contexts: ["IptalEdilenSiparisler"]}
+# ---------------------------------------------------------------- traps: public vendors and standards
+- {term: Microsoft, sensitive: false, category: public_lib, lang: en, contexts: ["using Microsoft.Extensions.Logging;"]}
+- {term: Akamai, sensitive: false, category: public_lib, lang: en, contexts: ["CDN: Akamai edge cache TTL 300"]}
+- {term: Iyzico, sensitive: false, category: public_lib, lang: tr, contexts: ["Iyzipay.Request.CreatePaymentRequest", "iyzico sandbox"]}
+- {term: Netgsm, sensitive: false, category: public_lib, lang: tr, contexts: ["NETGSM_USERCODE", "Netgsm SMS API"]}
+- {term: Ptt, sensitive: false, category: public_lib, lang: tr, contexts: ["PTT kargo takip numarası"]}
+- {term: Swift, sensitive: false, category: public_lib, lang: en, contexts: ["SWIFT/BIC code validation"]}
+- {term: Iso, sensitive: false, category: generic, lang: en, contexts: ["ISO 8601 timestamps"]}

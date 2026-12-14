@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from mahlas.config import Config
     from mahlas.discovery.llm_pass import LLMPassReport
     from mahlas.llm.backend import LLMBackend
+    from mahlas.llm.evaluate import EvalReport
 
 app = typer.Typer(help="mahlas: local pseudonymization proxy", no_args_is_help=True)
 
@@ -127,6 +128,7 @@ def scan(
         min_term_len=cfg.policy.min_term_len,
         exclude=cfg.scan.exclude,
         user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
+        review_below_zipf=cfg.llm.review_below_zipf,
     )
     r = scanner.run(changed_only=changed)
     use_llm = llm if llm is not None else (backend or cfg.llm.backend) != "null"
@@ -171,7 +173,13 @@ def scan(
     typer.echo(f"\nUNKNOWN ({len(unknown)}): pseudonymized in strict mode until reviewed")
     for d in unknown[:top]:
         typer.echo(f"  {d.surface:<28} x{d.count}")
-    typer.echo(f"\nSAFE (manifests, terms.yaml): {len(safe)}")
+    weak = [d for d in safe if d.source == "vocab-weak"]
+    typer.echo(f"\nSAFE (manifests, terms.yaml, rare words): {len(safe)}")
+    if weak and not use_llm:
+        typer.echo(
+            f"  {len(weak)} rare words (place names, surnames, words used as codenames) are SAFE;\n"
+            "  a local model (`--llm`) would review them. Mark real ones in terms.yaml."
+        )
     typer.echo("\nNext: `mahlas review` to confirm decisions into .mahlas/terms.yaml")
 
 
@@ -252,6 +260,70 @@ def review(
         tf.save(terms_path)
         typer.echo(f"\n{changed} decision(s) written to {terms_path}")
     vault.close()
+
+
+@app.command(name="eval")
+def eval_cmd(
+    backend: BackendOpt = None,
+    model: ModelOpt = None,
+    base_url: BaseUrlOpt = None,
+    allow_remote_llm: RemoteOpt = False,
+    dataset: Annotated[Path, typer.Option(help="Labeled terms.")] = Path("evals/terms.yaml"),
+    threshold: Annotated[float | None, typer.Option(help="Confidence threshold.")] = None,
+    write: Annotated[
+        bool, typer.Option("--write", help="Append a row to docs/model-results.md.")
+    ] = False,
+    results: Annotated[Path, typer.Option(help="Results file.")] = Path("docs/model-results.md"),
+    config: Annotated[Path, typer.Option(help="Path to mahlas.toml.")] = Path("mahlas.toml"),
+) -> None:
+    """Measure classification quality: rules only (null backend) or with a local model."""
+    import asyncio
+
+    from mahlas.config import Config
+    from mahlas.discovery.vocabulary import get_vocabulary
+    from mahlas.llm.classifier import Classifier
+    from mahlas.llm.evaluate import append_results, evaluate, load_items
+
+    cfg = Config.load(config)
+    items = load_items(dataset)
+    b = _llm_backend(cfg, backend, model, base_url, allow_remote_llm)
+    clf = (
+        None
+        if b.name == "null"
+        else Classifier(b, batch_size=cfg.llm.batch_size, concurrency=cfg.llm.concurrency)
+    )
+    thr = threshold if threshold is not None else cfg.llm.confidence_threshold
+
+    async def _run() -> EvalReport:
+        try:
+            return await evaluate(
+                items, get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf), clf,
+                threshold=thr, review_below_zipf=cfg.llm.review_below_zipf,
+                backend=b.name, model=b.model,
+            )  # fmt: skip
+        finally:
+            await b.aclose()
+
+    r = asyncio.run(_run())
+    acc = r.model_accuracy()
+    typer.echo(f"{r.backend}/{r.model} on {len(r.outcomes)} terms (threshold {thr}):")
+    typer.echo(
+        f"  recall    {r.recall():6.1%}   (TR {r.recall('tr'):.1%}, EN {r.recall('en'):.1%})"
+    )
+    typer.echo(
+        f"  readable  {r.readable():6.1%}   (TR {r.readable('tr'):.1%}, EN {r.readable('en'):.1%})"
+    )
+    typer.echo(f"  precision {r.precision():6.1%}   unknown {r.unknown_rate():.1%}")
+    typer.echo(f"  model accuracy on routed terms: {'-' if acc is None else f'{acc:.1%}'}")
+    leaks = r.leaks()
+    typer.echo(
+        f"  leaks: {len(leaks)}" + (": " + ", ".join(o.item.term for o in leaks) if leaks else "")
+    )
+    if r.reviewable_leaks:
+        typer.echo(f"  {r.reviewable_leaks} of them are rare words a local model would review")
+    if write:
+        append_results(results, r)
+        typer.echo(f"row appended to {results}")
 
 
 @app.command()
