@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -31,11 +32,26 @@ TRANSFORM_ROUTES = {
 OPENAI_ROUTES = frozenset({"openai_chat"})
 
 
+_BATCH = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+$")
+_BATCH_RESULTS = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+/results$")
+_BATCH_CANCEL = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+/cancel$")
+
+
 def classify(method: str, path: str) -> str:
-    """Return ``transform:<route>``, ``passthrough`` or ``unknown``."""
+    """Return ``transform:<route>``, ``passthrough`` (no content either way) or ``unknown``."""
     if method == "POST" and path in TRANSFORM_ROUTES:
         return "transform:" + TRANSFORM_ROUTES[path]
+    if method == "POST" and path == "/v1/messages/batches":
+        return "transform:batch_create"
+    if method == "GET" and _BATCH_RESULTS.match(path):
+        return "transform:batch_results"
     if method == "GET" and (path == "/v1/models" or path.startswith("/v1/models/")):
+        return "passthrough"
+    if method == "GET" and (path == "/v1/messages/batches" or _BATCH.match(path)):
+        return "passthrough"
+    if (method == "POST" and _BATCH_CANCEL.match(path)) or (
+        method == "DELETE" and _BATCH.match(path)
+    ):
         return "passthrough"
     return "unknown"
 
@@ -109,6 +125,12 @@ def create_app(
                 return error_response(
                     f"endpoint {request.method} {path} is blocked", "not_found_error"
                 )
+        if kind == "passthrough" and body:
+            # Passthrough routes carry no content; a body here is unexpected: never
+            # forward it untransformed (fail-closed).
+            return error_response(
+                f"{request.method} {path} with a request body is blocked", "invalid_request_error"
+            )
 
         try:
             if kind.startswith("transform:"):

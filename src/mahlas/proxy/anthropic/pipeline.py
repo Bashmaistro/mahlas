@@ -67,8 +67,24 @@ class Adapter(Protocol):
 
     def stream_reverser(self, t: Transformer) -> StreamReverser: ...
 
+    def reverse_raw(self, body: bytes, fn: Fn) -> bytes:
+        """Reverse a complete response body."""
+        ...
 
-class AnthropicAdapter:
+
+class _JSONBody:
+    def reverse(self, data: Any, fn: Fn) -> Any:
+        raise NotImplementedError
+
+    def reverse_raw(self, body: bytes, fn: Fn) -> bytes:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return body
+        return _dumps(self.reverse(data, fn))
+
+
+class AnthropicAdapter(_JSONBody):
     def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
         w = RequestWalker(fn, media_policy)
         return w.walk(data), w.media_seen
@@ -86,7 +102,7 @@ class AnthropicAdapter:
         return SSEReverser(t)
 
 
-class OpenAIChatAdapter:
+class OpenAIChatAdapter(_JSONBody):
     def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
         w = openai_walk.ChatRequestWalker(fn, media_policy)
         return w.walk(data), w.media_seen
@@ -104,11 +120,88 @@ class OpenAIChatAdapter:
         return ChatSSEReverser(t)
 
 
+class BatchCreateAdapter(_JSONBody):
+    """``POST /v1/messages/batches``: every request's ``params`` is a Messages body."""
+
+    inner = AnthropicAdapter()
+
+    def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
+        media = 0
+        reqs = []
+        for r in data.get("requests") or []:
+            if isinstance(r, dict) and isinstance(r.get("params"), dict):
+                params, n = self.inner.walk(r["params"], fn, media_policy)
+                media += n
+                r = {**r, "params": params}
+            reqs.append(r)
+        return {**data, "requests": reqs}, media
+
+    def inject_note(self, body: dict[str, Any]) -> dict[str, Any]:
+        reqs = [
+            {**r, "params": inject_note(r["params"])}
+            if isinstance(r, dict) and isinstance(r.get("params"), dict)
+            else r
+            for r in body.get("requests") or []
+        ]
+        return {**body, "requests": reqs}
+
+    def egress_strings(self, body: Any) -> Iterator[str]:
+        return anthropic_walk.egress_strings(body)
+
+    def reverse(self, data: Any, fn: Fn) -> Any:
+        return data  # a batch object: ids, counts, timestamps
+
+    def stream_reverser(self, t: Transformer) -> StreamReverser:
+        return _Identity()
+
+
+class BatchResultsAdapter(BatchCreateAdapter):
+    """``GET .../results``: JSONL, one ``{custom_id, result: {message}}`` per line.
+
+    Secret placeholders stay placeholders when results are fetched by a later
+    process: secret values only ever lived in the memory of the one that sent them.
+    """
+
+    def reverse_raw(self, body: bytes, fn: Fn) -> bytes:
+        out: list[bytes] = []
+        for line in body.split(b"\n"):
+            if not line.strip():
+                out.append(line)
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                out.append(line)
+                continue
+            result = item.get("result") if isinstance(item, dict) else None
+            if isinstance(result, dict) and isinstance(result.get("message"), dict):
+                item = {
+                    **item,
+                    "result": {**result, "message": reverse_message(result["message"], fn)},
+                }
+            elif isinstance(result, dict) and isinstance(result.get("error"), dict):
+                item = {**item, "result": {**result, "error": reverse_message(result["error"], fn)}}
+            out.append(_dumps(item))
+        return b"\n".join(out)
+
+
+class _Identity:
+    def feed(self, chunk: bytes) -> bytes:
+        return chunk
+
+    def close(self) -> bytes:
+        return b""
+
+
 ADAPTERS: dict[str, Adapter] = {
     "messages": AnthropicAdapter(),
     "count_tokens": AnthropicAdapter(),
     "openai_chat": OpenAIChatAdapter(),
+    "batch_create": BatchCreateAdapter(),
+    "batch_results": BatchResultsAdapter(),
 }
+# Routes whose request has no body: nothing to transform, only the response.
+RESPONSE_ONLY = frozenset({"batch_results"})
 
 
 class _Context:
@@ -118,11 +211,7 @@ class _Context:
         self.egress = egress
 
     def reverse_body(self, body: bytes, status: int) -> bytes:
-        try:
-            data = json.loads(body)
-        except ValueError:
-            return body
-        out = _dumps(self.adapter.reverse(data, self.pipe.t.reverse))
+        out = self.adapter.reverse_raw(body, self.pipe.t.reverse)
         self.pipe.flush()
         return out
 
@@ -167,6 +256,10 @@ class PseudonymizingPipeline:
 
     def prepare(self, route: str, body: bytes) -> RequestContext:
         request_id = uuid.uuid4().hex[:12]
+        if route in RESPONSE_ONLY:
+            if body:
+                raise ProxyError(f"{route} takes no request body", "invalid_request_error")
+            return _Context(self, ADAPTERS[route], b"")
         try:
             data = json.loads(body)
         except ValueError as e:
