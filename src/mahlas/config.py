@@ -42,6 +42,19 @@ class VocabConfig(_Section):
     tr_zipf: float = 3.5
 
 
+class LLMConfig(_Section):
+    backend: Literal["openai_compat", "ollama", "null"] = "null"
+    base_url: str = "http://127.0.0.1:11434/v1"
+    model: str = ""
+    api_key_env: str = ""  # name of an env var holding a key, for servers that want one
+    batch_size: int = 50
+    max_contexts: int = 3
+    concurrency: int = 2
+    confidence_threshold: float = 0.7
+    allow_remote: bool = False
+    timeout_s: float = 300.0
+
+
 class AuditConfig(_Section):
     enabled: bool = True
     payloads: bool = False
@@ -53,6 +66,7 @@ class Config(_Section):
     audit: AuditConfig = AuditConfig()
     scan: ScanConfig = ScanConfig()
     vocab: VocabConfig = VocabConfig()
+    llm: LLMConfig = LLMConfig()
 
     @classmethod
     def load(cls, path: Path | None) -> Config:
