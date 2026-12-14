@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
+from mahlas.core.jsonstream import JsonStreamReverser
 from mahlas.core.transform import TextReverser, Transformer
 from mahlas.proxy.anthropic.sse import Event, SSEParser, serialize
 from mahlas.proxy.anthropic.walk import THINKING, deep_all, deep_safe
@@ -16,8 +16,8 @@ class _Text:
 
 
 class _Tool:
-    def __init__(self) -> None:
-        self.parts: list[str] = []
+    def __init__(self, t: Transformer) -> None:
+        self.json = JsonStreamReverser(t)
 
 
 class _Pass:
@@ -80,7 +80,7 @@ class SSEReverser:
             if isinstance(block.get("text"), str) and block["text"]:
                 block["text"] = r.feed(block["text"])
         elif btype in ("tool_use", "server_tool_use"):
-            self.blocks[idx] = _Tool()
+            self.blocks[idx] = _Tool(self.t)
             if isinstance(block.get("name"), str):
                 block["name"] = self.t.reverse(block["name"])
             if "input" in block:
@@ -102,8 +102,10 @@ class SSEReverser:
                 return b""
             return serialize(ev.name, {**data, "delta": {**delta, "text": out}})
         if isinstance(state, _Tool) and dtype == "input_json_delta":
-            state.parts.append(str(delta.get("partial_json", "")))
-            return b""
+            out = state.json.feed(str(delta.get("partial_json", "")))
+            if not out:
+                return b""
+            return serialize(ev.name, {**data, "delta": {**delta, "partial_json": out}})
         return ev.raw  # thinking, signature, citations deltas
 
     def _stop(self, ev: Event, data: dict[str, Any]) -> bytes:
@@ -121,16 +123,8 @@ class SSEReverser:
                         "delta": {"type": "text_delta", "text": tail},
                     },
                 )
-        elif isinstance(state, _Tool) and state.parts:
-            raw = "".join(state.parts)
-            value = deep_all(json.loads(raw), self.t.reverse) if raw.strip() else None
-            partial = json.dumps(value, ensure_ascii=False) if value is not None else raw
-            out = serialize(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": idx,
-                    "delta": {"type": "input_json_delta", "partial_json": partial},
-                },
-            )
+        elif isinstance(state, _Tool):
+            tail = state.json.close()
+            if tail:
+                out = _delta_event(idx, {"type": "input_json_delta", "partial_json": tail})
         return out + ev.raw
