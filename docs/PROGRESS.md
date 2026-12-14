@@ -7,7 +7,7 @@
 | M0 Transparent proxy and recorder | Code done. Day-1 answers (§15) still need a human run, see `claude-code-notes.md`. |
 | M1 Core engine with manual policy | Code done, invariants pass. Needs a real Claude Code session on the canary repo (see below). |
 | M2 Discovery | Done: `mahlas scan`, strict unknown-term pass, `mahlas review`, incremental scan, memo cache. |
-| M3 Local LLM | not started |
+| M3 Local LLM | Code done (backends, T1/T2, scan `--llm`, runtime worker, `mahlas eval`). Model evals pending: no local model on the dev machine. |
 | M4 UX and trust | not started (`mahlas init` exists early) |
 | M5 Expansion | not started |
 
@@ -28,6 +28,24 @@ Measured on a copy of this project's own `site-packages` (2,994 files, 39 MB, no
       gets as SAFE from its manifests. Measured with `wordfreq` EN Zipf 2.5.
 - [x] Hot path: a 1 MB Claude Code-like history takes 1.7 s on the first request of a session and
       **11 ms** once cached; reversing 200 KB takes 32 ms.
+
+### M3 exit criteria
+
+- [x] Backends `openai_compat`, `ollama`, `null`, with a locality guard; tested against mocked servers.
+- [x] T1/T2 prompts, async worker, `mahlas eval` with a labeled set (113 terms, EN/TR).
+- [x] Rules-only baseline in `docs/model-results.md`: effective recall 72.7%, **12 leaks**, all
+      dictionary words, place names or surnames used as names. 10 of them are rare words the
+      model reviews upgrade-only; an oracle model leaves 2 (`Ege`, `Ersoy`: too common, Zipf ≥ 4).
+- [ ] **At least 2 local models evaluated.** The dev machine has no local model (decision
+      2026-12-14). On a machine with Ollama (or a LAN box; private addresses are allowed):
+
+      ```bash
+      ollama pull qwen2.5:7b-instruct && ollama pull llama3.1:8b-instruct
+      uv run mahlas eval --backend ollama --model qwen2.5:7b-instruct --base-url http://127.0.0.1:11434 --write
+      uv run mahlas eval --backend ollama --model llama3.1:8b-instruct --base-url http://127.0.0.1:11434 --write
+      ```
+
+      then commit `docs/model-results.md`.
 
 ## How to try it (human run)
 
@@ -81,8 +99,14 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
   They are matched by the sub-word pass, not the term automaton, and are not leak-guard terms.
   Model-written words are learned SAFE for the session. Leftover placeholders and long letter+digit
   runs (hashes) are left alone.
-- **M2 deferrals:** tree-sitter moves to M3 (useful for LLM contexts, not for rules-only scan);
-  `mahlas review` is a prompt loop, not a Textual TUI (M4).
+- **M2 deferrals:** `mahlas review` is a prompt loop, not a Textual TUI (M4). tree-sitter was
+  moved to M3 and is now deferred again: the model gets whole source lines as context.
+- **M3 model routing:** rare SAFE words go to the model **upgrade-only**; UNKNOWN terms both ways.
+  Verdicts are cached per `backend:model`. Runtime SAFE verdicts wait for the next session (D8).
+  Contexts sent to the local model are secret-masked lines (scan) or ±100-character windows
+  (runtime); nothing is persisted beyond the verdict.
+- **M3 locality guard:** every address the model host resolves to must be loopback, private or
+  link-local, unless `allow_remote` / `--allow-remote-llm`.
 
 ## Known limits (documented, tested as such)
 
@@ -97,6 +121,10 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - Git author surnames that are vocabulary words are not auto-flagged.
 
 ## Open issues
+
+- A model run over a large repo is a big one-time job: on the site-packages corpus, `mahlas scan`
+  finds about 64k UNKNOWN terms and 11k rare words, so about 1,500 batches at batch size 50.
+  Verdicts are cached, so it happens once per project and model.
 
 - Day-1 questions (ARCHITECTURE §15), especially whether subscription (OAuth) auth works through a
   custom base URL, and which other hosts Claude Code contacts.

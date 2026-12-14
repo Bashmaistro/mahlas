@@ -329,7 +329,7 @@ patterns:                # extra regexes
 ## 8. Discovery: `mahlas scan`
 
 1. Walk the repo, respecting `.gitignore` and `mahlas.toml` excludes. Skip binaries.
-2. Tokenize with the language-agnostic sub-word splitter (the same one the hot path uses). **tree-sitter is deferred to M3:** without an LLM, every sub-word is classified the same way wherever it appears, so knowing identifier vs comment adds nothing yet. It becomes useful for the contexts the LLM classifier sees.
+2. Tokenize with the language-agnostic sub-word splitter (the same one the hot path uses). **tree-sitter is deferred** (planned for M2, then M3): rules classify a sub-word the same way wherever it appears, and the model gets the whole source line as context, which already shows whether it is an identifier, a comment or a string. Revisit only if model evals show that context quality limits accuracy.
 3. Split into sub-words. Count frequency per term and keep up to 3 short context snippets (≈200 chars each).
 4. **SAFE sources:**
    - Vocabularies: English and Turkish word frequencies (`wordfreq`, cut at Zipf 2.5 / 3.5 so rare words and many brand names stay out; Turkish suffix stripping and ASCII folding for `musteri`), programming keywords and abbreviations (`dto ctx repo btn impl cfg`, …), and identifier sub-words of the Python standard library (generated list).
@@ -367,10 +367,22 @@ class LLMBackend(Protocol):
 - **T2 Free-text NER.** Find names and orgs inside comments, docs and commit messages, Turkish included (`Ahmet Bey'e sor`). Results become terms.
 - **T3 Deep review** (optional). Long-context review of one file or module: "what here is identifying?" This is the only task where 128k–256k context models help.
 
+### 9.2.1 What reaches the model
+
+- UNKNOWN terms (not vocabulary, not names, not repo signals): classified, both directions.
+- **Weakly SAFE words**, upgrade-only: vocabulary words rarer than `review_below_zipf` (default 4.0)
+  or known only through suffix stripping, unless they are programming keywords or stdlib words.
+  Place names, surnames and words used as codenames (*Poyraz*, *Gebze*, *Karabulut*, *Ledgerly*)
+  live here, and rules cannot tell them from words. The model may make them SENSITIVE; it can never
+  make anything SAFER than the rules did. Without a model they stay SAFE (`mahlas scan` says so).
+- At runtime (`serve`), new UNKNOWN terms with a secret-masked ±100-character window go to a
+  background worker. SENSITIVE verdicts apply at once (same alias, boundary mode, joins the leak
+  guard); SAFE verdicts are cached and apply from the next session (D8).
+
 ### 9.3 Robustness
 - temperature 0, a fixed few-shot prompt, JSON schema validation, JSON repair, and up to 2 retries.
 - `confidence < threshold` leaves the term UNKNOWN. In strict mode it stays pseudonymized: fail-closed.
-- Every result is cached in the vault. A term is classified once per project.
+- Every result is cached in the vault (`llm_verdict`, keyed by term and `backend:model`). A term is classified once per project and model.
 
 ### 9.4 Sizing
 - Batches of 30–80 terms × ≤3 contexts come to ≈8–16k tokens per call. A 7–14B instruct model with a 16–32k context is enough.
@@ -379,7 +391,7 @@ class LLMBackend(Protocol):
 
 ### 9.5 Eval harness
 - `evals/terms.yaml` is a labeled set: sensitive or safe, with categories, Turkish and English.
-- `mahlas eval --backend ollama --model X` reports precision and recall for SENSITIVE. **Recall matters most.** Results go to `docs/model-results.md`, and the community can add rows for their models.
+- `mahlas eval --backend ollama --model X` mirrors the pipeline (names and vocabulary first, then the model) and reports **effective recall** (UNKNOWN counts as pseudonymized in strict mode), **leaks** (sensitive predicted SAFE), readability of safe terms, precision and model accuracy. **Recall matters most.** Results go to `docs/model-results.md`, and the community can add rows for their models. `--backend null` gives the rules-only baseline.
 
 ---
 
@@ -605,12 +617,13 @@ exclude = ["node_modules", "bin", "obj", "dist", ".venv"]
 languages = "auto"
 
 [llm]
-backend = "openai_compat"        # openai_compat | ollama | null
-base_url = "http://127.0.0.1:11434/v1"
+backend = "null"                 # openai_compat | ollama | null (rules only)
+base_url = "http://127.0.0.1:11434/v1"   # loopback or private network only
 model = "qwen-14b-instruct"      # any local model
 batch_size = 50
 concurrency = 2
 confidence_threshold = 0.7
+review_below_zipf = 4.0          # rare SAFE words the model may upgrade; 0 disables
 allow_remote = false
 
 [audit]

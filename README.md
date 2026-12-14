@@ -11,8 +11,8 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development (M0–M2 done).** See [docs/PROGRESS.md](docs/PROGRESS.md). Discovery
-works without any LLM; the optional local-model classifier is M3. Do not rely on it for real
+**Status: early development (M0–M3 code done).** See [docs/PROGRESS.md](docs/PROGRESS.md).
+Discovery works without any LLM; a local model (Ollama, llama.cpp, LM Studio, vLLM, …) is optional. Do not rely on it for real
 confidential code until it has been tested by more people.
 
 ## How it works (short)
@@ -24,6 +24,23 @@ confidential code until it has been tested by more people.
 - Reversal is byte-exact so `Edit.old_string` matches the real file.
 
 Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Optional: a local model
+
+A local model classifies the words the rules leave UNKNOWN and reviews rare words that might be
+names. It only ever runs on this machine or your private network, never on the request path.
+
+```toml
+# mahlas.toml
+[llm]
+backend = "ollama"                       # or openai_compat (llama.cpp, LM Studio, vLLM, ...)
+base_url = "http://127.0.0.1:11434"
+model = "qwen2.5:7b-instruct"
+```
+
+`mahlas scan --llm` uses it once per project; `mahlas serve` also classifies new words in the
+background. `mahlas eval` measures a model on the labeled set: see
+[docs/model-results.md](docs/model-results.md).
 
 ## What it does NOT protect
 
