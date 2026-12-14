@@ -11,7 +11,7 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development (M0–M3 code done).** See [docs/PROGRESS.md](docs/PROGRESS.md).
+**Status: early development (M0–M4 done; real-model evals pending).** See [docs/PROGRESS.md](docs/PROGRESS.md).
 Discovery works without any LLM; a local model (Ollama, llama.cpp, LM Studio, vLLM, …) is optional. Do not rely on it for real
 confidential code until it has been tested by more people.
 
@@ -44,28 +44,18 @@ background. `mahlas eval` measures a model on the labeled set: see
 
 ## What it does NOT protect
 
-mahlas is **not** a compliance certification. It does not hide algorithms, architecture, business rules,
-magic numbers, images or PDFs. Claude may still infer who a client is from well-known public API shapes.
-Read the threat model (ARCHITECTURE §1) before relying on it.
+mahlas is **not** a compliance certification. It changes names; it does not hide algorithms, code
+structure, business rules, numbers, images or PDFs (`media_policy = "block"` refuses them). Claude may
+still infer who a client is from public API shapes or the business domain. Names that are also
+ordinary words (*Deniz*, *Ege*) need an entry in `terms.yaml`. Read the full
+[threat model](docs/THREAT_MODEL.md) before relying on it.
 
-## Try it
+## Trust, but verify
 
 ```bash
-cd your-project
-alias mahlas="uvx --from git+https://github.com/Bashmaistro/mahlas mahlas"
-mahlas init      # writes .mahlas/terms.yaml (commit it) and .mahlas/.gitignore
-mahlas scan      # finds your own names: namespaces, manifests, git authors and remotes
-mahlas review    # confirm UNKNOWN terms as sensitive or safe -> terms.yaml
-mahlas serve
-# second terminal:
-ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
+mahlas doctor --canary     # self-test: random canaries + your own terms through the real proxy
+mahlas inspect last --diff # exactly what the last request sent, next to what it was locally
 ```
-
-Secrets (API keys, passwords, private keys, JWTs) and structured PII (emails, IPs, phones, IBAN,
-TCKN, card numbers) are detected automatically. In the default `strict` mode every word that is
-not ordinary English/Turkish/programming vocabulary is pseudonymized until you mark it safe, and
-person names are always pseudonymized (`mode = "balanced"` in `mahlas.toml` turns this off). What left the machine is logged as counts in
-`.mahlas/audit/`. `.mahlas/.gitignore` keeps the vault local and lets you commit `terms.yaml`.
 
 ## Development
 
@@ -73,7 +63,7 @@ person names are always pseudonymized (`mode = "balanced"` in `mahlas.toml` turn
 uv sync
 uv run pytest
 uv run mypy src/mahlas/core src/mahlas/proxy
-uv run mahlas serve --record     # M0: transparent proxy + recorder
+uv run mahlas serve --record     # daemon mode: export ANTHROPIC_BASE_URL yourself
 ```
 
 ## License

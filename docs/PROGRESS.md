@@ -8,7 +8,7 @@
 | M1 Core engine with manual policy | Code done, invariants pass. Needs a real Claude Code session on the canary repo (see below). |
 | M2 Discovery | Done: `mahlas scan`, strict unknown-term pass, `mahlas review`, incremental scan, memo cache. |
 | M3 Local LLM | Code done (backends, T1/T2, scan `--llm`, runtime worker, `mahlas eval`). Model evals pending: no local model on the dev machine. |
-| M4 UX and trust | not started (`mahlas init` exists early) |
+| M4 UX and trust | Done: `mahlas claude`, `inspect`, `doctor --canary`, inject note, media policy, packaging (`uvx --from git+…`), threat model. |
 | M5 Expansion | not started |
 
 ### M1 exit criteria
@@ -47,13 +47,28 @@ Measured on a copy of this project's own `site-packages` (2,994 files, 39 MB, no
 
       then commit `docs/model-results.md`.
 
+### M4
+
+- [x] `mahlas claude [args]`: project root, staleness check with an offer to scan, proxy on a free
+      loopback port, `ANTHROPIC_BASE_URL` + `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, argument
+      passthrough, signals, exit code. Tested with a fake `claude`; a real session is still a human run.
+- [x] `mahlas inspect last|list|<id> [--diff]` over a ring of the last 20 egress payloads.
+- [x] `mahlas doctor [--canary]`: config, committed-vault, freshness, local model, `claude` checks;
+      canary self-test with no network. Proven to FAIL on a deliberately broken engine.
+- [x] `inject_note`, `media_policy` (since M1).
+- [x] Packaging: wheel carries vocab and prompts; `uvx --from git+https://github.com/Bashmaistro/mahlas`
+      and `uvx --from <wheel>` both run `doctor --canary` cleanly. Not on PyPI (publishing is the owner's call).
+- [x] [THREAT_MODEL.md](THREAT_MODEL.md) and README "What it does NOT protect".
+- Deferred: Textual TUI for `review` (the prompt loop works), localhost web dashboard (M5).
+
 ## How to try it (human run)
 
 ```bash
 cp -r tests/fixtures/repos/globex-loans /tmp/globex-loans && cd /tmp/globex-loans
+uv run --project <path-to-mahlas> mahlas claude
+# or, to also record raw traffic (synthetic repos only):
 uv run --project <path-to-mahlas> mahlas serve --record recordings/
-# second terminal, same directory:
-ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
+ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude     # second terminal
 ```
 
 Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what left the machine).
@@ -121,6 +136,10 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - Git author surnames that are vocabulary words are not auto-flagged.
 
 ## Open issues
+
+- `media_policy` defaults to `warn` (architecture default): images and PDFs go out unchanged.
+  Consider `block` as the default before a public release.
+- `mahlas claude` uses `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; its exact effect is a day-1 question.
 
 - A model run over a large repo is a big one-time job: on the site-packages corpus, `mahlas scan`
   finds about 64k UNKNOWN terms and 11k rare words, so about 1,500 batches at batch size 50.

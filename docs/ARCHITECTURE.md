@@ -448,9 +448,10 @@ class LLMBackend(Protocol):
 ## 12. Audit and inspection
 
 - `.mahlas/audit/YYYY-MM-DD.jsonl`, one line per request: id, time, endpoint, model, byte sizes, replacement counts per kind, leak-guard result, unknown terms introduced. With `audit.payloads = true`, the full **pseudonymized** payload (what actually left) is stored too.
-- `mahlas inspect last|<id>`: a side-by-side diff of local vs. sent.
+- The last `audit.keep_last` (default 20) egress payloads are kept in `.mahlas/audit/egress/`. Blocked requests are never kept (their payload would hold the leak).
+- `mahlas inspect last|<id>`: local vs. sent. The local view is rebuilt by reversing the kept egress with the vault; secret values are not on disk, so secrets show as placeholders.
 - `mahlas review`: a TUI for UNKNOWN and LLM-suggested terms.
-- `mahlas doctor`: config sanity, backend reachability, and `--canary` (section 13).
+- `mahlas doctor`: config sanity (including "the vault is not committed"), scan freshness, backend reachability, and `--canary` (section 13): random canaries plus the project's own terms through the real proxy app against an in-process mock upstream; no network; prints term ids only.
 - Later: a localhost web dashboard (sessions, mappings, blocks).
 
 ---
