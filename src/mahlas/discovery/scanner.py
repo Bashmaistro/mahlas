@@ -60,6 +60,7 @@ class ScanReport:
     seconds: float = 0.0
     decisions: list[Decision] = field(default_factory=list)
     is_git: bool = False
+    paths: list[str] = field(default_factory=list)
 
     def by(self, decision: str) -> list[Decision]:
         return [d for d in self.decisions if d.decision == decision]
@@ -142,6 +143,7 @@ class Scanner:
         t0 = time.monotonic()
         report = ScanReport()
         paths, complete = walk(self.root, self.exclude, changed_only)
+        report.paths = paths
         known = self.vault.scan_hashes()
         seen: set[str] = set()
         for rel in paths:

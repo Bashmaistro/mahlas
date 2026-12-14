@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from collections import Counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mahlas.audit.log import AuditLog
 from mahlas.core.transform import PLACEHOLDER_PREFIX, Transformer
@@ -15,6 +15,9 @@ from mahlas.proxy.anthropic.walk import MediaBlocked, RequestWalker, egress_stri
 from mahlas.proxy.errors import ProxyError
 from mahlas.proxy.pipeline import RequestContext, StreamReverser
 from mahlas.vault.store import Vault
+
+if TYPE_CHECKING:
+    from mahlas.llm.worker import Worker
 
 log = logging.getLogger("mahlas.pipeline")
 
@@ -88,6 +91,7 @@ class AnthropicPipeline:
         self.audit = audit
         self.media_policy = media_policy
         self.add_note = add_note
+        self.worker: Worker | None = None
 
     def flush(self) -> None:
         if self.vault is not None:

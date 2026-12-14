@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
 from starlette.applications import Starlette
@@ -41,6 +43,7 @@ def create_app(
     pipeline: Pipeline | None = None,
     recorder: Recorder | None = None,
     client: httpx.AsyncClient | None = None,
+    background: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
 ) -> Starlette:
     pipe: Pipeline = pipeline or IdentityPipeline()
     state: dict[str, httpx.AsyncClient] = {}
@@ -48,9 +51,13 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
         state["client"] = client or make_client(config.upstream)
+        tasks: list[asyncio.Task[None]] = [asyncio.create_task(job()) for job in background]
         try:
             yield
         finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             if client is None:
                 await state["client"].aclose()
 

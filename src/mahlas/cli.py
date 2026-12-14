@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
+
+if TYPE_CHECKING:
+    from mahlas.config import Config
+    from mahlas.discovery.llm_pass import LLMPassReport
+    from mahlas.llm.backend import LLMBackend
 
 app = typer.Typer(help="mahlas: local pseudonymization proxy", no_args_is_help=True)
 
@@ -53,11 +58,52 @@ def init() -> None:
     typer.echo(f"created {path}: list your sensitive terms there")
 
 
+def _llm_backend(cfg: Config, backend: str | None, model: str | None, base_url: str | None,
+                 allow_remote: bool) -> LLMBackend:  # fmt: skip
+    """Build the configured backend, with CLI overrides. Exits with a message on error."""
+    import os
+
+    from mahlas.llm.backend import LLMError, make_backend
+
+    c = cfg.llm
+    key = os.environ.get(c.api_key_env) if c.api_key_env else None
+    try:
+        return make_backend(
+            backend or c.backend,
+            base_url or c.base_url,
+            model or c.model,
+            allow_remote=allow_remote or c.allow_remote,
+            api_key=key,
+            timeout=c.timeout_s,
+        )
+    except LLMError as e:
+        typer.secho(f"error: {e}", fg="red", err=True)
+        raise typer.Exit(2) from e
+
+
+BackendOpt = Annotated[
+    str | None, typer.Option("--backend", help="openai_compat | ollama | null (default: config).")
+]
+ModelOpt = Annotated[str | None, typer.Option("--model", help="Local model name.")]
+BaseUrlOpt = Annotated[str | None, typer.Option("--base-url", help="Local model server URL.")]
+RemoteOpt = Annotated[
+    bool, typer.Option("--allow-remote-llm", help="Allow a classifier on a public address.")
+]
+
+
 @app.command()
 def scan(
     changed: Annotated[
         bool, typer.Option("--changed", help="Only files changed since HEAD (git diff).")
     ] = False,
+    llm: Annotated[
+        bool | None,
+        typer.Option("--llm/--no-llm", help="Refine UNKNOWN terms with the local model."),
+    ] = None,
+    backend: BackendOpt = None,
+    model: ModelOpt = None,
+    base_url: BaseUrlOpt = None,
+    allow_remote_llm: RemoteOpt = False,
     config: Annotated[Path, typer.Option(help="Path to mahlas.toml.")] = Path("mahlas.toml"),
     top: Annotated[int, typer.Option(help="How many UNKNOWN terms to list.")] = 25,
 ) -> None:
@@ -83,6 +129,36 @@ def scan(
         user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
     )
     r = scanner.run(changed_only=changed)
+    use_llm = llm if llm is not None else (backend or cfg.llm.backend) != "null"
+    if use_llm:
+        import asyncio
+
+        from mahlas.discovery.llm_pass import refine
+        from mahlas.llm.classifier import Classifier
+
+        b = _llm_backend(cfg, backend, model, base_url, allow_remote_llm)
+        clf = Classifier(
+            b,
+            batch_size=cfg.llm.batch_size,
+            concurrency=cfg.llm.concurrency,
+            max_contexts=cfg.llm.max_contexts,
+        )
+
+        async def _run() -> LLMPassReport:
+            try:
+                return await refine(
+                    scanner, r, clf, threshold=cfg.llm.confidence_threshold, doc_paths=r.paths
+                )
+            finally:
+                await b.aclose()
+
+        lr = asyncio.run(_run())
+        typer.echo(
+            f"llm {b.model}: {lr.classified} classified, {lr.cached} cached, "
+            f"{lr.to_sensitive} -> sensitive, {lr.to_safe} -> safe, {lr.ner_terms} names from "
+            f"free text, {lr.failed_batches} failed batches"
+        )
+        r.decisions.sort(key=lambda d: (-d.count, d.norm))
     vault.close()
     typer.echo(
         f"scanned {r.files_scanned} files, {r.files_unchanged} unchanged, "
@@ -224,7 +300,11 @@ def serve(
         typer.echo(f"  {len(t.terms)} sensitive terms (scan + terms.yaml), policy {mode}")
 
     recorder = Recorder(record) if record else None
-    application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder)
+    background = []
+    if pipeline is not None and pipeline.worker is not None:
+        background.append(pipeline.worker.run)
+        typer.echo(f"  background classifier: {pipeline.worker.model_key} (local only)")
+    application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder, background=background)
     mode = "passthrough" if passthrough else "pseudonymizing"
     typer.echo(f"mahlas ({mode}) on http://{proxy_cfg.host}:{bind_port} -> {proxy_cfg.upstream}")
     typer.echo(f"  export ANTHROPIC_BASE_URL=http://{proxy_cfg.host}:{bind_port}")

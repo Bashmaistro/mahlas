@@ -32,6 +32,8 @@ LOOKAHEAD = 2  # is_boundary(text, end) reads text[end] and text[end + 1]
 UNKNOWN_SOURCE = "unknown"
 OPAQUE_RUN_LEN = 24  # long letter+digit runs (hashes, ids) are not words
 CACHE_MIN_CHARS = 64
+PENDING_MAX = 5_000
+CONTEXT_RADIUS = 100
 Segments = list[tuple[str, str | None]]
 _OPAQUE_RUN = re.compile(
     r"(?=[A-Za-z0-9+/=_-]{24})(?=[A-Za-z+/=_-]*\d)(?=[0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]+"
@@ -144,6 +146,9 @@ class Transformer:
         self.learned_safe: set[str] = set()
         """Words the model wrote itself: already known upstream, so SAFE for this session."""
         self._unknown_memo: dict[str, bool] = {}
+        self.collect_unknown = False
+        """Record new UNKNOWN terms with a context window for the background classifier."""
+        self.pending_unknown: dict[str, tuple[str, list[str]]] = {}
 
         # Change counters. ``epoch`` invalidates the forward and leak caches; unknown
         # terms never bump it (see forward_segments).
@@ -372,6 +377,18 @@ class Transformer:
             if self.is_unknown(norm):
                 yield Span(s, e, Kind.UNKNOWN, norm)
 
+    def _note_unknown(self, norm: str, surface: str, text: str, s: int, e: int) -> None:
+        if not self.collect_unknown or norm in self.terms:
+            return  # only terms seen for the first time
+        if len(self.pending_unknown) >= PENDING_MAX and norm not in self.pending_unknown:
+            return
+        window = text[max(0, s - CONTEXT_RADIUS) : e + CONTEXT_RADIUS]
+        for d in sorted(detect_secrets(window), key=lambda d: -d.start):
+            window = window[: d.start] + "****" + window[d.end :]
+        entry = self.pending_unknown.setdefault(norm, (surface, []))
+        if len(entry[1]) < 3:
+            entry[1].append(" ".join(window.split()))
+
     def learn_safe(self, text: str, replaced: list[Span]) -> None:
         """Words in model-written text outside replaced spans are known upstream."""
         if not self.strict:
@@ -471,6 +488,8 @@ class Transformer:
         pos = 0
         for sp in self.forward_spans(text):
             surface = text[sp.start : sp.end]
+            if sp.kind == Kind.UNKNOWN:
+                self._note_unknown(sp.ref, surface, text, sp.start, sp.end)
             segs += [(text[pos : sp.start], None), (surface, self._forward_one(sp, surface))]
             pos = sp.end
         segs.append((text[pos:], None))
@@ -502,6 +521,8 @@ class Transformer:
                 p = 0
                 for sp in chosen:
                     surface = orig[sp.start : sp.end]
+                    if sp.kind == Kind.UNKNOWN:
+                        self._note_unknown(sp.ref, surface, orig, sp.start, sp.end)
                     new += [(orig[p : sp.start], None), (surface, self._forward_one(sp, surface))]
                     p = sp.end
                 new.append((orig[p:], None))
