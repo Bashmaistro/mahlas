@@ -12,7 +12,9 @@ letter before them.
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections.abc import Iterator
 
 _U, _L, _D, _O = 1, 2, 3, 0
 
@@ -67,3 +69,37 @@ def subword_spans(text: str) -> list[tuple[int, int]]:
 
 def subwords(text: str) -> list[str]:
     return [text[s:e] for s, e in subword_spans(text)]
+
+
+def _mark_class() -> str:
+    """Regex class of combining marks (BMP), which ``\\w`` does not include."""
+    ranges: list[tuple[int, int]] = []
+    for cp in range(0x300, 0x10000):
+        if unicodedata.category(chr(cp)).startswith("M"):
+            if ranges and ranges[-1][1] == cp - 1:
+                ranges[-1] = (ranges[-1][0], cp)
+            else:
+                ranges.append((cp, cp))
+    return "".join(f"\\u{a:04x}-\\u{b:04x}" for a, b in ranges)
+
+
+_RUN = re.compile(r"(?:[^\W_]|[" + _mark_class() + r"])+")
+
+
+def _simple(run: str) -> bool:
+    """One sub-word with no internal split point: lower, UPPER or Title letters only."""
+    if not run.isalpha():
+        return run.isdigit()
+    return run.islower() or run.isupper() or (run[0].isupper() and run[1:].islower())
+
+
+def iter_subwords(text: str) -> Iterator[tuple[int, int]]:
+    """Fast equivalent of :func:`subword_spans` for large inputs."""
+    for m in _RUN.finditer(text):
+        run = m.group()
+        if _simple(run):
+            yield m.start(), m.end()
+            continue
+        base = m.start()
+        for s, e in subword_spans(run):
+            yield base + s, base + e

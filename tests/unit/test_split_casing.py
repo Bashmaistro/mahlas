@@ -97,3 +97,14 @@ def test_apply_alias_case_injective() -> None:
 )
 def test_derive_original(alias_surface: str, base: str, expected: str) -> None:
     assert derive_original(alias_surface, base) == expected
+
+
+from hypothesis import given  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+
+@given(st.text(alphabet="aBcDİıŞş09_ .-̇é", max_size=40))
+def test_iter_subwords_matches_reference(text: str) -> None:
+    from mahlas.core.split import iter_subwords, subword_spans
+
+    assert list(iter_subwords(text)) == subword_spans(text)

@@ -38,6 +38,40 @@ CREATE TABLE IF NOT EXISTS fake (
     fake_value TEXT NOT NULL UNIQUE,
     UNIQUE (kind, original_value)
 );
+CREATE TABLE IF NOT EXISTS scan_file (
+    path TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scan_file_term (
+    path TEXT NOT NULL,
+    norm TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    surface TEXT NOT NULL,
+    PRIMARY KEY (path, norm)
+);
+CREATE INDEX IF NOT EXISTS scan_file_term_norm ON scan_file_term (norm);
+CREATE TABLE IF NOT EXISTS scan_file_hint (
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scan_file_hint_path ON scan_file_hint (path);
+CREATE TABLE IF NOT EXISTS scan_context (
+    norm TEXT NOT NULL,
+    path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    snippet TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scan_context_norm ON scan_context (norm);
+CREATE TABLE IF NOT EXISTS term (
+    norm TEXT PRIMARY KEY,
+    surface TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('safe', 'sensitive', 'unknown')),
+    category TEXT NOT NULL,
+    source TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at REAL NOT NULL
@@ -108,6 +142,84 @@ class Vault:
                         "INSERT OR IGNORE INTO fake VALUES (?, ?, ?)", (kind, original, fake)
                     )
         return len(entries)
+
+    # ------------------------------------------------------------ scan results
+
+    def scan_hashes(self) -> dict[str, str]:
+        return dict(self.db.execute("SELECT path, sha256 FROM scan_file"))
+
+    def replace_file(
+        self,
+        path: str,
+        sha256: str,
+        terms: dict[str, tuple[int, str]],
+        contexts: list[tuple[str, int, str]],
+        hints: list[tuple[str, str]] | None = None,
+    ) -> None:
+        """Store one file's candidate terms ``norm -> (count, surface)`` and snippets."""
+        self.db.execute("DELETE FROM scan_file_term WHERE path = ?", (path,))
+        self.db.execute("DELETE FROM scan_context WHERE path = ?", (path,))
+        self.db.execute("DELETE FROM scan_file_hint WHERE path = ?", (path,))
+        self.db.execute("INSERT OR REPLACE INTO scan_file VALUES (?, ?)", (path, sha256))
+        self.db.executemany(
+            "INSERT INTO scan_file_hint VALUES (?, ?, ?)", [(path, k, v) for k, v in hints or []]
+        )
+        self.db.executemany(
+            "INSERT INTO scan_file_term VALUES (?, ?, ?, ?)",
+            [(path, n, c, s) for n, (c, s) in terms.items()],
+        )
+        self.db.executemany(
+            "INSERT INTO scan_context VALUES (?, ?, ?, ?)",
+            [(n, path, line, snip) for n, line, snip in contexts],
+        )
+
+    def forget_files(self, paths: list[str]) -> None:
+        for p in paths:
+            self.db.execute("DELETE FROM scan_file WHERE path = ?", (p,))
+            self.db.execute("DELETE FROM scan_file_term WHERE path = ?", (p,))
+            self.db.execute("DELETE FROM scan_context WHERE path = ?", (p,))
+            self.db.execute("DELETE FROM scan_file_hint WHERE path = ?", (p,))
+
+    def hints(self) -> list[tuple[str, str]]:
+        return list(self.db.execute("SELECT kind, value FROM scan_file_hint"))
+
+    def commit(self) -> None:
+        self.db.commit()
+
+    def aggregate_terms(self) -> dict[str, tuple[int, str]]:
+        """``norm -> (total count, most frequent surface)`` over all scanned files."""
+        totals: dict[str, int] = {}
+        best: dict[str, tuple[int, str]] = {}
+        for norm, surface, count in self.db.execute(
+            "SELECT norm, surface, SUM(count) FROM scan_file_term GROUP BY norm, surface"
+        ):
+            totals[norm] = totals.get(norm, 0) + count
+            if count > best.get(norm, (-1, ""))[0]:
+                best[norm] = (count, surface)
+        return {n: (totals[n], best[n][1]) for n in totals}
+
+    def contexts(self, norm: str, limit: int = 3) -> list[tuple[str, int, str]]:
+        return list(
+            self.db.execute(
+                "SELECT path, line, snippet FROM scan_context WHERE norm = ? LIMIT ?",
+                (norm, limit),
+            )
+        )
+
+    def set_terms(self, rows: list[tuple[str, str, str, str, str, int]]) -> None:
+        """Replace scan decisions: ``(norm, surface, decision, category, source, count)``."""
+        now = time.time()
+        with self.db:
+            self.db.execute("DELETE FROM term")
+            self.db.executemany(
+                "INSERT INTO term VALUES (?, ?, ?, ?, ?, ?, ?)", [(*r, now) for r in rows]
+            )
+
+    def terms(self, decision: str | None = None) -> list[tuple[str, str, str, str, str, int]]:
+        q = "SELECT norm, surface, decision, category, source, count FROM term"
+        if decision:
+            return list(self.db.execute(q + " WHERE decision = ? ORDER BY count DESC", (decision,)))
+        return list(self.db.execute(q + " ORDER BY count DESC"))
 
     def close(self) -> None:
         self.db.close()

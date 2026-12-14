@@ -29,6 +29,19 @@ class PolicyConfig(_Section):
     anonymize_uuids: bool = False
 
 
+class ScanConfig(_Section):
+    exclude: list[str] = [
+        "node_modules", "bin", "obj", "dist", "build", "target", ".venv", "venv", "vendor",
+        "__pycache__", ".idea", ".vscode",
+    ]  # fmt: skip
+    languages: str = "auto"
+
+
+class VocabConfig(_Section):
+    en_zipf: float = 3.0
+    tr_zipf: float = 3.5
+
+
 class AuditConfig(_Section):
     enabled: bool = True
     payloads: bool = False
@@ -38,6 +51,8 @@ class Config(_Section):
     proxy: ProxyConfig = ProxyConfig()
     policy: PolicyConfig = PolicyConfig()
     audit: AuditConfig = AuditConfig()
+    scan: ScanConfig = ScanConfig()
+    vocab: VocabConfig = VocabConfig()
 
     @classmethod
     def load(cls, path: Path | None) -> Config:

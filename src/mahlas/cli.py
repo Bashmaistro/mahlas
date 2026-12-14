@@ -54,6 +54,52 @@ def init() -> None:
 
 
 @app.command()
+def scan(
+    changed: Annotated[
+        bool, typer.Option("--changed", help="Only files changed since HEAD (git diff).")
+    ] = False,
+    config: Annotated[Path, typer.Option(help="Path to mahlas.toml.")] = Path("mahlas.toml"),
+    top: Annotated[int, typer.Option(help="How many UNKNOWN terms to list.")] = 25,
+) -> None:
+    """Discover candidate terms in this repository (no LLM)."""
+    from mahlas.config import Config
+    from mahlas.discovery.scanner import Scanner
+    from mahlas.discovery.vocabulary import get_vocabulary
+    from mahlas.engine import state_dir
+    from mahlas.vault.store import Vault
+
+    cfg = Config.load(config)
+    root = Path.cwd()
+    vault = Vault(state_dir(root) / "vault.db")
+    vocab = get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf)
+    from mahlas.vault.termsfile import TermsFile
+
+    scanner = Scanner(
+        root,
+        vault,
+        vocab,
+        min_term_len=cfg.policy.min_term_len,
+        exclude=cfg.scan.exclude,
+        user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
+    )
+    r = scanner.run(changed_only=changed)
+    vault.close()
+    typer.echo(
+        f"scanned {r.files_scanned} files, {r.files_unchanged} unchanged, "
+        f"{r.files_skipped} skipped, {r.files_removed} removed in {r.seconds:.1f}s"
+    )
+    sens, unknown, safe = r.by("sensitive"), r.by("unknown"), r.by("safe")
+    typer.echo(f"\nSENSITIVE ({len(sens)}): pseudonymized")
+    for d in sens[:top]:
+        typer.echo(f"  {d.surface:<28} {d.category:<8} {d.source:<10} x{d.count}")
+    typer.echo(f"\nUNKNOWN ({len(unknown)}): pseudonymized in strict mode until reviewed")
+    for d in unknown[:top]:
+        typer.echo(f"  {d.surface:<28} x{d.count}")
+    typer.echo(f"\nSAFE (manifests, terms.yaml): {len(safe)}")
+    typer.echo("\nNext: `mahlas review` to confirm decisions into .mahlas/terms.yaml")
+
+
+@app.command()
 def serve(
     host: Annotated[
         str | None, typer.Option(help="Bind address (loopback only by default).")
