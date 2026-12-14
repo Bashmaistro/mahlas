@@ -213,6 +213,9 @@ Once a secret or PII value is known it is replaced **anywhere** it appears, cont
 | `GET /v1/messages/batches/{id}/results` | JSONL; each result message reversed (secret placeholders stay if fetched by a later process) |
 | `GET /v1/messages/batches[/{id}]`, `POST …/cancel`, `DELETE …/{id}` | passthrough (no content) |
 | `POST /v1/chat/completions`, `/chat/completions` | OpenAI-compatible adapter → `proxy.openai_upstream` |
+| `POST /v1/responses`, `/responses` | OpenAI Responses adapter (Codex CLI's default) → `proxy.openai_upstream` |
+| `GET /v1/responses/{id}`, `GET …/{id}/input_items` | stored response / items reversed |
+| `POST /v1/responses/{id}/cancel`, `DELETE /v1/responses/{id}` | passthrough (no content) |
 | `GET /v1/models*` | passthrough; to the OpenAI upstream for Bearer-only clients |
 | `GET /_mahlas/…` | local dashboard (token + loopback Host only); never forwarded |
 | anything else | `unknown_endpoint_policy`: `block` (default) or `passthrough-if-no-body`. Always logged |
@@ -276,7 +279,7 @@ This is correct only because aliases are prefix-free and substring-free (4.5).
 
 **Tool JSON (v2, M5):** `core/jsonstream.py` tokenizes the raw JSON fragments, passes structure through as it arrives and reverses string *values* (never keys) through a TextReverser each, re-encoding them as JSON. Escapes, `\uXXXX` and surrogate pairs split across fragments are held back. For any fragmentation the result equals the whole-document reverse. The same reverser handles OpenAI `tool_calls[].function.arguments`.
 
-**OpenAI-compatible adapter (M5):** Chat Completions requests and responses walked like Anthropic ones (content parts, media policy, `tool_calls` arguments as JSON strings, tool/function schemas, `response_format`). Reasoning fields (`reasoning_content`, `reasoning`) carry no signature, so unlike thinking blocks they are transformed and leak-checked. The inject note is a first system message. SSE chunks are reversed per choice; tails flush before the `finish_reason` chunk and `[DONE]`. The Responses API (`/v1/responses`) is not supported yet.
+**OpenAI-compatible adapter (M5):** Chat Completions requests and responses walked like Anthropic ones (content parts, media policy, `tool_calls` arguments as JSON strings, tool/function schemas, `response_format`). Reasoning fields (`reasoning_content`, `reasoning`) carry no signature, so unlike thinking blocks they are transformed and leak-checked. The inject note is a first system message. SSE chunks are reversed per choice; tails flush before the `finish_reason` chunk and `[DONE]`. **OpenAI Responses adapter (M5):** typed items walked in both directions (messages and parts, `function_call` with JSON `arguments`, `custom_tool_call` free-form `input` such as Codex's `apply_patch`, `local_shell_call` actions, `*_output`). `reasoning` items travel with `encrypted_content`, so like Anthropic thinking blocks they pass untouched both ways and stay outside the leak guard. The inject note is appended to `instructions`. Stream events: holdback reversers for `output_text`, `refusal` and `custom_tool_call_input` deltas, incremental JSON for `function_call_arguments`, whole reversal for `.done`, `output_item.*`, `content_part.*` and `response.*` snapshots. A held-back tail becomes an inserted `*.delta` before its `.done`, and later `sequence_number`s shift so they stay unique and increasing. Endpoints not listed above (for example `/v1/responses/compact`) are blocked as unknown.
 
 ### 5.5 Errors
 

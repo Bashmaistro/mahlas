@@ -34,8 +34,21 @@ mahlas serve      # prints the URLs and a dashboard link
 export OPENAI_BASE_URL=http://127.0.0.1:8787/v1   # Aider: OPENAI_API_BASE; Continue: apiBase
 ```
 
-Requests go to `proxy.openai_upstream` (default `https://api.openai.com`). Codex CLI works with a
-custom provider that sets `wire_api = "chat"`; the Responses API is not supported yet.
+Requests go to `proxy.openai_upstream` (default `https://api.openai.com`). Both the Chat
+Completions and the Responses API are supported. Codex CLI, with an API key, through a custom
+provider in `~/.codex/config.toml`:
+
+```toml
+model_provider = "mahlas"
+
+[model_providers.mahlas]
+name = "mahlas"
+base_url = "http://127.0.0.1:8787/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+```
+
+Not yet tested with a real Codex session.
 
 ## Optional: a local model
 

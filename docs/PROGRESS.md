@@ -9,7 +9,7 @@
 | M2 Discovery | Done: `mahlas scan`, strict unknown-term pass, `mahlas review`, incremental scan, memo cache. |
 | M3 Local LLM | Code done (backends, T1/T2, scan `--llm`, runtime worker, `mahlas eval`). Model evals pending: no local model on the dev machine. |
 | M4 UX and trust | Done: `mahlas claude`, `inspect`, `doctor --canary`, inject note, media policy, packaging (`uvx --from git+…`), threat model. |
-| M5 Expansion | Done: incremental tool JSON, OpenAI Chat Completions adapter, Batches API, dashboard. Deferred: Responses API, single binary. |
+| M5 Expansion | Done: incremental tool JSON, OpenAI Chat Completions and Responses adapters, Batches API, dashboard. Deferred: single binary. |
 
 ### M1 exit criteria
 
@@ -69,8 +69,9 @@ Measured on a copy of this project's own `site-packages` (2,994 files, 39 MB, no
       `wire_api = "chat"`; `serve` prints `OPENAI_BASE_URL`. Tested against mocked upstreams only.
 - [x] Message Batches API: create (pseudonymized), results (reversed), list/retrieve/cancel/delete.
 - [x] Local dashboard at `/_mahlas/` (token, loopback Host, CSP).
-- [ ] **Deferred:** OpenAI Responses API (`/v1/responses`, Codex's default wire API): different item
-      structure and event stream; blocked as an unknown endpoint until then.
+- [x] OpenAI Responses API (`/v1/responses`, Codex's default wire API): items, event stream with
+      sequence renumbering, retrieve/input_items, cancel/delete. Tested against mocked upstreams only;
+      a real Codex session is a human run. Other Responses endpoints (e.g. `compact`) are blocked.
 - [ ] **Deferred:** single binary. The wheel works with `uvx`; PyInstaller/Nuitka would have to bundle
       wordfreq's data (≈58 MB) and is worth it only if someone needs it.
 
@@ -153,6 +154,8 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - `media_policy` defaults to `warn` (architecture default): images and PDFs go out unchanged.
   Consider `block` as the default before a public release.
 - `mahlas claude` uses `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; its exact effect is a day-1 question.
+- Codex CLI signed in with a ChatGPT account talks to a different backend, not `api.openai.com`;
+  only API-key mode through a custom provider goes through mahlas.
 
 - A model run over a large repo is a big one-time job: on the site-packages corpus, `mahlas scan`
   finds about 64k UNKNOWN terms and 11k rare words, so about 1,500 batches at batch size 50.

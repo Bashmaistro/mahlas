@@ -59,8 +59,11 @@ terms through the real proxy. `mahlas inspect last --diff` shows exactly what a 
 - **Placeholders from an earlier process.** A secret placeholder in history from a previous run stays a
   placeholder: its value is gone, by design.
 
-- **OpenAI-compatible clients** are protected the same way, with one difference: reasoning fields
-  in their history are transformed like any text (they carry no signature).
+- **OpenAI-compatible clients** are protected the same way. Chat Completions reasoning fields carry no
+  signature and are transformed like any text; Responses API `reasoning` items travel with
+  `encrypted_content` and pass untouched, like thinking blocks (they come from upstream).
+- **Server-side state.** With the Responses API's `store` (on by default) and
+  `previous_response_id`, the provider keeps the conversation: in pseudonymized form, as sent.
 
 ## Assumptions
 
