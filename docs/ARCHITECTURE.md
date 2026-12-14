@@ -69,7 +69,7 @@ Re-identification is a real limit. If the code calls a public, well-known API, C
 
 **D7. Secrets are never persisted.** Secret values live only in process memory. The vault and audit logs store only placeholders and HMACs.
 
-**D8. Decisions are sticky within a session.** This keeps prompt caching stable and history consistent. A term can move UNKNOWN→SENSITIVE at any time. It moves anonymized→plain only in a **new session**.
+**D8. Decisions are sticky within a session.** This keeps prompt caching stable and history consistent. A term can move UNKNOWN→SENSITIVE at any time. It moves anonymized→plain only in a **new session**. Words the model writes itself (outside alias spans) are already known upstream, so they become SAFE for the session; this keeps `forward(reverse(y)) == y` for model-invented names.
 
 **D9. The local-model layer is pluggable.** Any OpenAI-compatible endpoint works, Ollama native is supported, and a `null` backend gives a rules-only mode. Prompts are model-agnostic and there is an eval harness, so each model's quality is measured rather than assumed.
 
@@ -329,10 +329,11 @@ patterns:                # extra regexes
 ## 8. Discovery: `mahlas scan`
 
 1. Walk the repo, respecting `.gitignore` and `mahlas.toml` excludes. Skip binaries.
-2. **tree-sitter** (`tree-sitter-language-pack`): extract identifiers, comments and string literals per language. Fall back to a regex tokenizer for unknown file types (config, yaml, sql, md).
+2. Tokenize with the language-agnostic sub-word splitter (the same one the hot path uses). **tree-sitter is deferred to M3:** without an LLM, every sub-word is classified the same way wherever it appears, so knowing identifier vs comment adds nothing yet. It becomes useful for the contexts the LLM classifier sees.
 3. Split into sub-words. Count frequency per term and keep up to 3 short context snippets (≈200 chars each).
 4. **SAFE sources:**
-   - Vocabularies: English, Turkish (including common inflections), programming words and abbreviations (`dto ctx repo btn impl cfg`, …).
+   - Vocabularies: English and Turkish word frequencies (`wordfreq`, cut at Zipf 2.5 / 3.5 so rare words and many brand names stay out; Turkish suffix stripping and ASCII folding for `musteri`), programming keywords and abbreviations (`dto ctx repo btn impl cfg`, …), and identifier sub-words of the Python standard library (generated list).
+   - Precedence: user > the repo's own names and identities > programming keywords > names gazetteer > vocabulary.
    - Language keywords and stdlib names.
    - Dependency manifests (`package.json`, `*.csproj`, `pom.xml`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`), giving package and namespace roots.
 5. **SENSITIVE sources:**
@@ -342,7 +343,7 @@ patterns:                # extra regexes
    - `terms.yaml`.
    - A names gazetteer (TR + EN first names; also SENSITIVE).
 6. Remaining candidates go to the **LLM classifier** (section 9) if a backend is configured. Otherwise they stay UNKNOWN, which means pseudonymized in strict mode.
-7. Write the vault and produce a review list. `mahlas review` (TUI) lets the user accept or flip decisions, and the result is written to `terms.yaml`.
+7. Write the vault and produce a review list. `mahlas review` (an interactive prompt; `--sensitive/--safe` for scripts) lets the user accept or flip decisions, and the result is written to `terms.yaml`. A Textual TUI can come in M4.
 8. Incremental scans are keyed by file content hash, and `mahlas scan --changed` uses the git diff.
 
 Typical flow: scan once (on the home PC with a GPU, or anywhere with no LLM), review, commit `terms.yaml`, then work. The runtime machine needs no GPU.
@@ -424,7 +425,8 @@ class LLMBackend(Protocol):
 ## 11. Performance
 
 - Claude Code resends the whole history every turn: payloads of 0.3–1 MB, mostly repeated.
-- **Block-level memo cache:** key = `sha256(block_text) + vault_version + policy_hash` → transformed text plus spans. History blocks hit the cache, so only new blocks cost work. The same applies to the leak guard.
+- **Block-level memo cache:** key = `block_text + epoch` → transformed segments. The epoch moves when a secret, a PII value or a policy term is added, never for UNKNOWN terms: every sub-word of a cached block was classified when it was cached, so a later UNKNOWN term cannot be plain in it. History blocks hit the cache, so only new blocks cost work. The same applies to the leak guard, which ignores UNKNOWN terms.
+- A request that teaches the engine a new secret or PII value (recognised by its context in a later block) is walked once more, so earlier blocks with the raw value are replaced too.
 - pyahocorasick (C) for the term, alias and leak automata. Regex detectors are precompiled and run per block (cached).
 - Targets: added p50 latency < 20 ms per request on a warm cache. The streaming delay is at most one holdback window (≈ max alias length chars).
 - The hot path never touches the vault DB synchronously. New surface pairs are written by the writer task, and the in-memory snapshot is updated first.

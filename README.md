@@ -11,9 +11,9 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development (M0 + M1 done).** See [docs/PROGRESS.md](docs/PROGRESS.md). It works
-with a hand-written `terms.yaml`; automatic discovery (`mahlas scan`) is not there yet. Do not rely on
-it for real confidential code until it has been tested by more people.
+**Status: early development (M0–M2 done).** See [docs/PROGRESS.md](docs/PROGRESS.md). Discovery
+works without any LLM; the optional local-model classifier is M3. Do not rely on it for real
+confidential code until it has been tested by more people.
 
 ## How it works (short)
 
@@ -35,15 +35,19 @@ Read the threat model (ARCHITECTURE §1) before relying on it.
 
 ```bash
 cd your-project
-uvx --from git+https://github.com/Bashmaistro/mahlas mahlas init   # writes .mahlas/terms.yaml
-# edit .mahlas/terms.yaml: list your company, client, product and codename terms
-uvx --from git+https://github.com/Bashmaistro/mahlas mahlas serve
+alias mahlas="uvx --from git+https://github.com/Bashmaistro/mahlas mahlas"
+mahlas init      # writes .mahlas/terms.yaml (commit it) and .mahlas/.gitignore
+mahlas scan      # finds your own names: namespaces, manifests, git authors and remotes
+mahlas review    # confirm UNKNOWN terms as sensitive or safe -> terms.yaml
+mahlas serve
 # second terminal:
 ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
 ```
 
 Secrets (API keys, passwords, private keys, JWTs) and structured PII (emails, IPs, phones, IBAN,
-TCKN, card numbers) are detected automatically. What left the machine is logged as counts in
+TCKN, card numbers) are detected automatically. In the default `strict` mode every word that is
+not ordinary English/Turkish/programming vocabulary is pseudonymized until you mark it safe, and
+person names are always pseudonymized (`mode = "balanced"` in `mahlas.toml` turns this off). What left the machine is logged as counts in
 `.mahlas/audit/`. `.mahlas/.gitignore` keeps the vault local and lets you commit `terms.yaml`.
 
 ## Development
