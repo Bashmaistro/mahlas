@@ -25,6 +25,34 @@ def version() -> None:
     typer.echo(__version__)
 
 
+TERMS_TEMPLATE = """\
+# mahlas policy: commit this file so the team shares it.
+sensitive:
+  - term: Globex          # your company / client / product / codename
+    category: org         # org | person | product | codename | domain | location | other
+  # - term: globex-internal.net
+  #   category: domain
+  # - term: Ali
+  #   category: person
+  #   match: boundary     # substring | boundary
+safe: []                  # never anonymize these
+patterns: []              # extra secret regexes, e.g. {name: ticket, regex: 'PRJ-\\d{4,}'}
+"""
+
+
+@app.command()
+def init() -> None:
+    """Create .mahlas/ with a terms.yaml template in the current directory."""
+    from mahlas.engine import state_dir
+
+    path = state_dir(Path.cwd()) / "terms.yaml"
+    if path.exists():
+        typer.echo(f"{path} already exists")
+        raise typer.Exit(0)
+    path.write_text(TERMS_TEMPLATE, encoding="utf-8")
+    typer.echo(f"created {path}: list your sensitive terms there")
+
+
 @app.command()
 def serve(
     host: Annotated[
@@ -42,7 +70,8 @@ def serve(
         ),
     ] = None,
     passthrough: Annotated[
-        bool, typer.Option("--passthrough", help="M0 mode: forward everything unchanged.")
+        bool,
+        typer.Option("--passthrough", help="Forward unchanged (no pseudonymization)."),
     ] = False,
 ) -> None:
     """Run the proxy. Point a client at it with ANTHROPIC_BASE_URL."""
@@ -62,8 +91,10 @@ def serve(
 
     pipeline = None
     if not passthrough:
-        # M0: the pseudonymizing pipeline arrives in M1.
-        passthrough = True
+        from mahlas.engine import build_pipeline
+
+        pipeline = build_pipeline(Path.cwd(), cfg)
+        typer.echo(f"  {len(pipeline.t.terms)} sensitive terms loaded from .mahlas/terms.yaml")
 
     recorder = Recorder(record) if record else None
     application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder)

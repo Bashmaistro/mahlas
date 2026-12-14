@@ -11,5 +11,7 @@ build/
 .DS_Store
 
 # mahlas runtime state: vault, audit logs, recordings. Never commit.
-.mahlas/
+/.mahlas/
+tests/fixtures/repos/*/.mahlas/*
+!tests/fixtures/repos/*/.mahlas/terms.yaml
 recordings/

@@ -1,0 +1,159 @@
+"""The pseudonymizing pipeline for the Anthropic Messages API."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from collections import Counter
+from typing import Any
+
+from mahlas.audit.log import AuditLog
+from mahlas.core.transform import PLACEHOLDER_PREFIX, Transformer
+from mahlas.proxy.anthropic.stream import SSEReverser
+from mahlas.proxy.anthropic.walk import MediaBlocked, RequestWalker, egress_strings, reverse_message
+from mahlas.proxy.errors import ProxyError
+from mahlas.proxy.pipeline import RequestContext, StreamReverser
+from mahlas.vault.store import Vault
+
+log = logging.getLogger("mahlas.pipeline")
+
+INJECT_NOTE = (
+    "Note from the user's privacy proxy: some names in this conversation are pseudonyms. "
+    "Treat them as the real names; never rename them or comment on them. Values like "
+    f"{PLACEHOLDER_PREFIX}XXXXXX are placeholders for secrets; reproduce them verbatim."
+)
+
+
+def _dumps(obj: Any) -> bytes:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def inject_note(body: dict[str, Any]) -> dict[str, Any]:
+    system = body.get("system")
+    note = {"type": "text", "text": INJECT_NOTE}
+    if system is None:
+        return {**body, "system": [note]}
+    if isinstance(system, str):
+        return {**body, "system": [{"type": "text", "text": system}, note]}
+    if isinstance(system, list):
+        return {**body, "system": [*system, note]}
+    return body
+
+
+class _Context:
+    def __init__(self, pipe: AnthropicPipeline, egress: bytes) -> None:
+        self.pipe = pipe
+        self.egress = egress
+
+    def reverse_body(self, body: bytes, status: int) -> bytes:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return body
+        out = _dumps(reverse_message(data, self.pipe.t.reverse))
+        self.pipe.flush()
+        return out
+
+    def stream_reverser(self) -> StreamReverser:
+        return _FlushingStream(SSEReverser(self.pipe.t), self.pipe)
+
+
+class _FlushingStream:
+    def __init__(self, inner: SSEReverser, pipe: AnthropicPipeline) -> None:
+        self.inner = inner
+        self.pipe = pipe
+
+    def feed(self, chunk: bytes) -> bytes:
+        return self.inner.feed(chunk)
+
+    def close(self) -> bytes:
+        out = self.inner.close()
+        self.pipe.flush()
+        return out
+
+
+class AnthropicPipeline:
+    def __init__(
+        self,
+        t: Transformer,
+        *,
+        vault: Vault | None = None,
+        audit: AuditLog | None = None,
+        media_policy: str = "warn",
+        add_note: bool = True,
+    ) -> None:
+        self.t = t
+        self.vault = vault
+        self.audit = audit
+        self.media_policy = media_policy
+        self.add_note = add_note
+
+    def flush(self) -> None:
+        if self.vault is not None:
+            self.vault.flush(self.t)
+
+    def prepare(self, route: str, body: bytes) -> RequestContext:
+        request_id = uuid.uuid4().hex[:12]
+        try:
+            data = json.loads(body)
+        except ValueError as e:
+            raise ProxyError("request body is not JSON", "invalid_request_error") from e
+        if not isinstance(data, dict):
+            raise ProxyError("request body is not a JSON object", "invalid_request_error")
+
+        counts: Counter[str] = Counter()
+
+        def fwd(text: str) -> str:
+            if not text:
+                return text
+            parts: list[str] = []
+            for orig, repl in self.t.forward_segments(text):
+                if repl is None:
+                    parts.append(orig)
+                    continue
+                parts.append(repl)
+                if repl.startswith(PLACEHOLDER_PREFIX):
+                    counts["secret"] += 1
+                elif repl in self.t.fake_f2o:
+                    counts["pii"] += 1
+                else:
+                    counts["term"] += 1
+            return "".join(parts)
+
+        walker = RequestWalker(fwd, self.media_policy)
+        try:
+            out = walker.walk(data)
+        except MediaBlocked as e:
+            raise ProxyError(
+                f"{e.args[0]} content is blocked by media_policy", "invalid_request_error"
+            ) from e
+        if walker.media_seen:
+            log.warning(
+                "request %s carries %d image/document block(s)", request_id, walker.media_seen
+            )
+        if self.add_note:
+            out = inject_note(out)
+
+        hits = sorted({h for s in egress_strings(out) for h in self.t.leaks(s)})
+        entry: dict[str, Any] = {
+            "id": request_id,
+            "route": route,
+            "model": data.get("model"),
+            "bytes_in": len(body),
+            "replacements": dict(counts),
+            "media_blocks": walker.media_seen,
+        }
+        if hits:
+            if self.audit:
+                self.audit.write({**entry, "leak_guard": "blocked", "hits": hits})
+            raise ProxyError(
+                f"leak guard blocked the request ({', '.join(hits[:5])}). "
+                "A sensitive value would have left the machine; see .mahlas/audit.",
+                "invalid_request_error",
+            )
+        egress = _dumps(out)
+        self.flush()
+        if self.audit:
+            self.audit.write({**entry, "bytes_out": len(egress), "leak_guard": "pass"}, egress)
+        return _Context(self, egress)

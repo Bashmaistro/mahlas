@@ -1,0 +1,17 @@
+# Synthetic canary policy for tests. Every name here is fictional.
+sensitive:
+  - term: Globex
+    category: org
+  - term: Kasırga
+    category: codename
+  - term: Initech
+    category: product
+  - term: Işıl
+    category: person
+  - term: globex-internal.net
+    category: domain
+safe:
+  - Contoso
+patterns:
+  - name: internal-ticket
+    regex: 'GLX-\d{4,}'
