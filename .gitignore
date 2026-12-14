@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+dist/
+build/
+*.egg-info/
+.DS_Store
+
+# mahlas runtime state: vault, audit logs, recordings. Never commit.
+.mahlas/
+recordings/

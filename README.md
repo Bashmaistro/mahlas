@@ -1,0 +1,43 @@
+# mahlas
+
+> *mahlas* — Turkish for "pen name".
+
+A local, open-source **pseudonymization proxy** for Claude Code (and any Anthropic Messages API client).
+Sensitive names, secrets and PII are replaced with consistent pseudonyms **before anything leaves your
+machine**. Responses — including streamed tool calls — are translated back, so Claude Code's `Edit`,
+`Write`, `Bash` and `Read` keep working on your real files.
+
+```
+GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
+```
+
+**Status: early development.** See [docs/PROGRESS.md](docs/PROGRESS.md). Not usable for real work yet.
+
+## How it works (short)
+
+- Runs on `127.0.0.1`; Claude Code talks to it through `ANTHROPIC_BASE_URL`.
+- Terms are replaced at the **sub-word** level, so `Loan` and `Interest` stay visible and Claude keeps the meaning.
+- The request path is deterministic code only (Aho-Corasick + regexes). No LLM, no GPU at runtime.
+- **Fail-closed**: a leak guard scans the final outgoing bytes and blocks the request if any original sensitive value is still there.
+- Reversal is byte-exact so `Edit.old_string` matches the real file.
+
+Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## What it does NOT protect
+
+mahlas is **not** a compliance certification. It does not hide algorithms, architecture, business rules,
+magic numbers, images or PDFs. Claude may still infer who a client is from well-known public API shapes.
+Read the threat model (ARCHITECTURE §1) before relying on it.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run mypy src/mahlas/core src/mahlas/proxy
+uv run mahlas serve --record     # M0: transparent proxy + recorder
+```
+
+## License
+
+MIT

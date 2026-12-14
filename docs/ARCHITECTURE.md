@@ -1,0 +1,613 @@
+# Mahlas — Architecture
+
+> **mahlas** (Turkish for "pen name"). Package, CLI and on-disk directory are all `mahlas` / `.mahlas/`.
+> A local, open-source **pseudonymization proxy** that lets developers use Claude (Claude Code first) on code they are not allowed to send as-is. Sensitive names, secrets and PII are replaced with consistent pseudonyms before anything leaves the machine. Responses are translated back, so Claude Code's tools (Edit, Write, Bash, Read) keep working on the real files.
+
+---
+
+## 0. Goals and non-goals
+
+**Goals**
+
+| # | Goal |
+|---|------|
+| G1 | Works with Claude Code **without modifying Claude Code**, via `ANTHROPIC_BASE_URL`. |
+| G2 | Nothing classified as sensitive leaves the machine. Fail-closed, and verifiable. |
+| G3 | Claude's answer quality stays close to unproxied use, because pseudonyms keep meaning. |
+| G4 | Reversal is **byte-exact**: Claude's `Edit.old_string` must match the real file. |
+| G5 | Works with **any local model** (Ollama, llama.cpp, LM Studio, vLLM, …) and also with **no model at all**. |
+| G6 | The runtime path is fast, deterministic and GPU-free. Heavy work is offline or async. |
+| G7 | Auditable: the user can see exactly what was sent. |
+
+**Non-goals (v1)**
+- Hiding algorithms, business logic or code structure.
+- Anonymizing image or PDF content. These get a policy instead: block, warn or allow.
+- Being a compliance certification. The docs must say this plainly.
+- Clients other than Anthropic Messages API clients. OpenAI-compatible clients are milestone M5.
+
+---
+
+## 1. Threat model
+
+**Adversary:** the upstream LLM provider and anything downstream of it (logs, retention, breaches).
+**Trusted:** the local machine, the local model, and the `.mahlas/` directory.
+
+| Protected | NOT protected |
+|---|---|
+| Company, client, product, project and codename terms in identifiers, paths, comments, strings and prose | Algorithms, architecture, business rules |
+| People's names (git authors, comments, user prompts) | Magic numbers and constants that reveal business data (prices, limits) |
+| Secrets: API keys, tokens, passwords, private keys, connection strings | Images and PDFs (policy only) |
+| Structured PII: emails, phones, IBAN, TCKN, card numbers, IPs | Re-identification by inference: Claude may guess "Velmora" is a bank from public API shapes |
+| Internal hostnames and domains | Anything the user explicitly allowlists |
+| OS username, absolute paths | |
+
+Re-identification is a real limit. If the code calls a public, well-known API, Claude can infer who the client is. The README must state this.
+
+---
+
+## 2. Core design decisions
+
+**D1. The LLM is never in the request path.** At request time the hot path is pure deterministic code (automaton matching plus regexes), measured in milliseconds. The local model works offline (`mahlas scan`) or as an async background worker. Consequences: no GPU at runtime, no added latency, nothing non-deterministic in the path that has to be exact.
+
+**D2. Pseudonymize at the term (sub-word) level, not the whole identifier.**
+`GlobexLoanInterestCalculator` is split into `[Globex, Loan, Interest, Calculator]`. Only the sensitive term is replaced: `VelmoraLoanInterestCalculator`.
+- Claude keeps almost all of the semantics. `Loan` and `Interest` stay visible.
+- New identifiers that Claude invents (`VelmoraLoanServiceTests`) reverse automatically to `GlobexLoanServiceTests`.
+- Paths work for free: `src/Globex.Integration/GlobexClient.cs` becomes `src/Velmora.Integration/VelmoraClient.cs`.
+- Whole-identifier opaque aliases (`Class_17`) are **not** the default. They destroy quality and break with invented names.
+
+**D3. Runtime matching is language-agnostic.** The hot path works on raw text, so it handles source code, logs, stack traces, diffs, Markdown and shell output the same way. tree-sitter/AST is used **only in discovery** to find candidate terms with good precision.
+
+**D4. Fail-closed.**
+- In `strict` mode (the default), unknown non-vocabulary terms are pseudonymized until they are classified as safe.
+- A **leak guard** scans the final outgoing bytes. If any original sensitive value is present, the request is **blocked**.
+- Any internal error returns an Anthropic-shaped error to the client. Raw content is never forwarded as a fallback.
+
+**D5. Reversal is byte-exact and the round trip is an identity.** Text is never normalized, re-encoded or re-wrapped. Only matched spans change, and newlines are never added or removed, so the line numbers in `Read` output stay valid.
+
+**D6. Thinking blocks are never touched.** `thinking` and `redacted_thinking` blocks carry signatures and must be sent back exactly as received. They contain only pseudonyms anyway, so the user sees pseudonyms in thinking, which is acceptable.
+
+**D7. Secrets are never persisted.** Secret values live only in process memory. The vault and audit logs store only placeholders and HMACs.
+
+**D8. Decisions are sticky within a session.** This keeps prompt caching stable and history consistent. A term can move UNKNOWN→SENSITIVE at any time. It moves anonymized→plain only in a **new session**.
+
+**D9. The local-model layer is pluggable.** Any OpenAI-compatible endpoint works, Ollama native is supported, and a `null` backend gives a rules-only mode. Prompts are model-agnostic and there is an eval harness, so each model's quality is measured rather than assumed.
+
+**D10. Protocol adapters are separate from the core.** The core exposes `forward(text)` and `reverse(text)` plus a streaming reverser. Adapters (Anthropic now, OpenAI later) only walk payload structures.
+
+---
+
+## 3. Overview
+
+```
+                         ┌──────────────────────── mahlas (localhost) ───────────────────────┐
+ Claude Code ──HTTP────▶ │ Anthropic adapter                                               │
+ (ANTHROPIC_BASE_URL)    │   request walker ─▶ forward transform ─▶ leak guard ─▶ audit ───┼──HTTPS──▶ api.anthropic.com
+                         │                                                                 │
+             ◀────SSE─── │   SSE parser ─▶ stream reverser (text / tool JSON / passthrough)│◀──SSE────
+                         │                                                                 │
+                         │ Core: term splitter · matcher (Aho-Corasick) · alias generator   │
+                         │       structured detectors · casing · span resolver             │
+                         └───────────────▲─────────────────────────────▲───────────────────┘
+                                         │                             │
+                           .mahlas/vault.db (SQLite, local)     .mahlas/terms.yaml (reviewed, committable)
+                                         ▲                             ▲
+                         Discovery: `mahlas scan` (tree-sitter, vocab, manifests, git) ──▶ Local LLM (optional, async)
+```
+
+---
+
+## 4. Transform engine (the core)
+
+### 4.1 Vocabulary
+
+- **Term**: a normalized sub-word unit, for example `globex`. Decisions are made per term.
+- **Surface form**: how the term appears in text (`Globex`, `GLOBEX`, `globex`).
+- **Alias**: the pseudonym term (`velmora`) and its surface forms (`Velmora`, `VELMORA`, …).
+- **Placeholder**: the replacement for a secret or structured value (`MAHLAS_SECRET_7F3A2C`, a fake email, a fake IP, …).
+
+### 4.2 Sub-word splitting
+
+Split points:
+- non-alphanumerics (`_ - . / : space`, etc.)
+- lower→Upper (`loanService` → `loan|Service`)
+- acronym end (`HTTPServer` → `HTTP|Server`)
+- letter↔digit (`v2Api` → `v|2|Api`)
+
+The splitter is used in discovery and for the unknown-term pass. It must be Unicode-aware: Turkish letters `ç ğ ı İ ö ş ü` are letters.
+
+### 4.3 Term decisions and categories
+
+`decision ∈ {SAFE, SENSITIVE, UNKNOWN}`
+
+`category ∈ {org, person, product, codename, domain, location, generic, public_lib, other}`
+
+`source ∈ {vocab, manifest, git, rule, llm, user}`. `user` always wins.
+
+### 4.4 Match modes (per term)
+
+- **substring**: match anywhere, case-insensitively. Default for SENSITIVE terms with length ≥ 5 in categories org, person, product, codename and domain. This catches `globexclient`, `com.globex.loans` and `globex-prod.internal`.
+- **boundary**: match only when the span starts **and** ends at a sub-word boundary. Default for short or ambiguous terms. It prevents `mesa` from matching inside `mesaj` or `Message`.
+
+Reverse matching uses the **same mode** as forward for each term. This keeps the round-trip invariant I3.
+
+### 4.5 Alias generation
+
+- Seed = `HMAC-SHA256(project_key, normalized_term)`. Map the seed to a pronounceable pseudo-word made of 2–3 consonant-vowel syllables (`Velmora`, `Tirasko`).
+- Category-aware flavour is optional. Person names → a pseudo first name from a fixed list. Domains → alias + original TLD.
+- Hard constraints, all checked at generation time:
+  1. Not in any vocabulary (English, Turkish, programming).
+  2. Not present anywhere in the repo term index.
+  3. **Prefix-free and substring-free** against every other alias. Without this, streaming holdback and substring reverse are ambiguous.
+  4. Length ≥ 5.
+- On collision, rehash with a counter.
+- The pair is stored in the vault, which makes it stable across sessions.
+
+### 4.6 Casing
+
+- Every observed `original surface ↔ alias surface` pair is stored in the vault. Reverse uses this exact table first.
+- For a surface form that Claude produces but was never observed (for example `VELMORA` when the original only appeared as `Globex`), derive the casing pattern: lower, UPPER, Title, or char-wise with lower padding. Apply it to the original.
+- **Turkish gotcha:** never call locale-free `lower()` or `upper()` on originals to produce output. `I/ı/İ/i` will corrupt `IŞIK` and `İstanbul`. Use case-folding **for matching only**. Build output from stored surfaces or by mapping each character with its own case pair. Turkish names need test fixtures.
+
+### 4.7 Structured detectors and placeholders
+
+| Kind | Detection | Replacement | Persisted? |
+|---|---|---|---|
+| Secret (API key, token, password in config, conn-string password) | gitleaks-style rule set ported to Python + entropy + key-name heuristics (`password=`, `secret:`) | `MAHLAS_SECRET_<6 hex>`, which is a valid identifier and valid inside strings | **No**, RAM only |
+| Private key / cert block | PEM header | `MAHLAS_SECRET_<id>` in place of the body | No |
+| JWT | 3-part base64url | `MAHLAS_SECRET_<id>` | No |
+| Email | regex | `<alias-local>@<alias-domain>` (format-preserving) | Yes |
+| IPv4/IPv6 | regex + validity | address from `198.18.0.0/15` / `2001:db8::/32` | Yes |
+| Phone | regex (TR + E.164) | fake number, same format | Yes |
+| IBAN | regex + mod-97 | fake IBAN with valid checksum | Yes |
+| TCKN | 11 digits + checksum algorithm | fake number with valid checksum | Yes |
+| Card | regex + Luhn | Luhn-valid test number | Yes |
+| URL / hostname | regex | host goes through the term mapping. Scheme, path and port are preserved | via terms |
+
+Format-preserving fakes let Claude still reason about validation code. Fakes must never collide with a real value in the repo.
+
+UUIDs and git hashes: not sensitive by default. There is a config switch.
+
+### 4.8 Forward algorithm (per text field)
+
+1. **Collect spans**, priority secret > structured PII > sensitive term > unknown term:
+   - structured detectors (regex), then
+   - the term automaton (pyahocorasick over case-folded keys, filtered by match mode), then
+   - the unknown-term pass: split into sub-words and check each against the SAFE and SENSITIVE sets. In `strict` mode, unknown sub-words become UNKNOWN-pseudonymized and are queued for the LLM worker.
+2. **Resolve overlaps**: keep higher priority, then the longer span.
+3. **Rewrite once**, left to right, touching only those spans.
+4. Record the observed surface pairs in the vault.
+
+### 4.9 Reverse algorithm
+
+- Build one automaton over all alias surfaces and placeholders. A `vault_version` snapshot is taken after forward completes for the same request.
+- Replace each match with the stored original surface, or with a casing-derived one per 4.6.
+- When the target is a **JSON string** (tool input), insert the JSON-escaped original. Secrets can contain `"` and `\`.
+
+### 4.10 Invariants (enforced by tests; never relax a test to make it pass)
+
+- **I1** Forward changes no bytes outside replaced spans and never adds or removes `\n`.
+- **I2** `reverse(forward(x)) == x` for any input text.
+- **I3** `forward(reverse(y)) == y` for any text `y` made of pseudonymized text plus arbitrary model-written text that uses alias surfaces.
+- **I4** Determinism: the same input and the same vault state give identical output. This is what keeps prompt caching working.
+- **I5** `thinking` and `redacted_thinking` blocks are byte-identical in both directions.
+- **I6** Egress never contains an original SENSITIVE term, a secret value or a structured-PII original (leak guard).
+- **I7** For **any** chunking of an SSE stream, streaming reverse equals non-streaming reverse.
+- **I8** Secret values are never written to disk: not in the vault, logs, audit or crash dumps. Use a redacting `__repr__`.
+
+---
+
+## 5. Proxy and the Anthropic protocol
+
+### 5.1 Routes
+
+| Path | Handling |
+|---|---|
+| `POST /v1/messages` | full transform, streaming and non-streaming |
+| `POST /v1/messages/count_tokens` | **forward transform required**, because the body contains the full content |
+| `POST /v1/messages/batches*` | forward transform; results reversed. Later milestone |
+| `GET /v1/models*` | passthrough |
+| anything else | `unknown_endpoint_policy`: `block` (default) or `passthrough-if-no-body`. Always logged |
+
+### 5.2 Headers
+
+- Forward everything except hop-by-hop headers, `host` and `content-length`. `content-length` is recomputed.
+- Auth (`x-api-key`, `authorization`) and `anthropic-version` / `anthropic-beta` are forwarded untouched.
+- Upstream uses `httpx.AsyncClient` (HTTP/2, pooled) with no read timeout on streams. Let httpx handle decompression and serve the client uncompressed.
+
+### 5.3 Request walker (which fields are transformed)
+
+| Field | Action |
+|---|---|
+| `system` (string or text blocks) | forward text; keep `cache_control` |
+| `messages[].content` (string) | forward |
+| block `text` | forward |
+| block `tool_use.input` | deep-walk; forward every string value. Keys stay unchanged |
+| block `tool_use.name` | forward (MCP server names can be sensitive) |
+| block `tool_result.content` (string or blocks) | forward. Use the `tool_use_id → (tool, input)` index to get a language hint from `file_path` (optional) |
+| block `thinking`, `redacted_thinking` | **untouched** (I5) |
+| block `image`, `document` | `media_policy`: `block` / `warn` / `allow` (default `warn`, which logs it) |
+| server tool blocks (web search results, etc.) | forward text fields |
+| `tools[]` (name, description, input_schema descriptions) | forward |
+| `metadata`, `model`, `max_tokens`, `thinking` config, etc. | passthrough |
+
+Optional injection (`inject_note = true`): append one stable text block at the end of `system`, for example: *"Some names in this project are pseudonyms (e.g. Velmora). Treat them as real names; never rename or comment on them. Values like MAHLAS_SECRET_XXXXXX are placeholders; reproduce them verbatim."* It is stable, so it does not break caching.
+
+### 5.4 Responses
+
+**Non-streaming:** reverse `content[].text` and `tool_use.input` (deep, JSON-aware) and `tool_use.name`. Thinking is untouched.
+
+**Streaming (SSE):** parse events and keep a state machine per `content_block` index.
+
+| Event | Action |
+|---|---|
+| `message_start`, `message_delta`, `message_stop`, `ping`, `error` | passthrough |
+| `content_block_start` type `text` | start a TextReverser for that index |
+| `content_block_start` type `tool_use` | reverse `name`; start a ToolJsonBuffer |
+| `content_block_start` type `thinking` / `redacted_thinking` | passthrough mode |
+| `content_block_delta` `text_delta` | `TextReverser.feed` → emit the safe prefix (possibly empty) |
+| `content_block_delta` `input_json_delta` | buffer (v1) |
+| `content_block_delta` `thinking_delta` / `signature_delta` | passthrough |
+| `content_block_delta` `citations_delta` | passthrough (v1) |
+| `content_block_stop` | flush: emit the remaining reversed text, or one `input_json_delta` containing the full reversed JSON, then the stop |
+
+**TextReverser (holdback):**
+```
+feed(chunk):
+    buf += chunk
+    k = length of the longest suffix of buf that is a proper prefix of some alias surface / placeholder
+        (trie walk over the last (max_alias_len - 1) chars, case-insensitive)
+    if a complete boundary-mode alias ends exactly at buf end: k = max(k, that alias length + 1)
+        # need the next char to decide the boundary
+    emit reverse(buf[:-k]); buf = buf[-k:]
+flush(): emit reverse(buf)
+```
+This is correct only because aliases are prefix-free and substring-free (4.5).
+
+**Tool JSON:** v1 buffers the whole block and then reverses deep and JSON-aware. That costs some UX, because tool input arrives in one piece. v2 option: holdback over the raw JSON fragment, inserting JSON-escaped originals.
+
+### 5.5 Errors
+
+On any internal failure, respond with an Anthropic-shaped error so Claude Code displays it:
+```json
+{"type":"error","error":{"type":"api_error","message":"mahlas: <reason>. Run `mahlas inspect last`."}}
+```
+Never retry by sending untransformed content. A leak-guard block uses `invalid_request_error` and includes the term id, **never the term itself**.
+
+---
+
+## 6. Leak guard
+
+- Runs on the **final serialized request bytes**, excluding thinking blocks. Those come from upstream and must stay byte-identical.
+- One case-insensitive Aho-Corasick automaton over:
+  - all SENSITIVE originals (substring-mode terms as substrings; boundary-mode terms checked with the boundary rule),
+  - all secret values in RAM,
+  - all structured-PII originals.
+- On a hit: block, write an audit entry, return an error. The user then fixes the config (`mahlas review`) and retries.
+- Cheap: one automaton pass per request, with cache per block hash.
+
+---
+
+## 7. Vault (`.mahlas/vault.db`, SQLite WAL, gitignored)
+
+```
+project(id, root_path, project_key BLOB, created_at, schema_version)
+term(id, norm TEXT UNIQUE, decision, category, source, match_mode, confidence, alias_norm, first_seen, updated_at)
+surface(term_id, original_surface, alias_surface, UNIQUE(original_surface), UNIQUE(alias_surface))
+fake(id, kind, original_hash, original_value, fake_value UNIQUE)   -- structured PII only, never secrets
+decision_log(id, term_id, old, new, source, at)
+session(id, started_at, vault_version_at_start)
+```
+
+- `project_key` is random, generated once and never leaves the machine.
+- The in-memory snapshot holds the automata, keyed by `vault_version`. Rebuild on change; it takes milliseconds for thousands of patterns.
+- Concurrency: Claude Code sends parallel requests (subagents). Use asyncio with one writer task, and readers use immutable snapshots.
+
+**`.mahlas/terms.yaml`** is the human-reviewed policy and can be committed, so the team shares it:
+```yaml
+sensitive:
+  - term: Globex        # category: org
+    category: org
+  - term: Kasırga       # internal codename
+    category: codename
+    match: substring
+safe:                    # never anonymize
+  - Newtonsoft
+  - Contoso
+patterns:                # extra regexes
+  - name: internal-ticket
+    regex: 'PRJ-\d{4,}'
+    kind: secret
+```
+
+---
+
+## 8. Discovery: `mahlas scan`
+
+1. Walk the repo, respecting `.gitignore` and `mahlas.toml` excludes. Skip binaries.
+2. **tree-sitter** (`tree-sitter-language-pack`): extract identifiers, comments and string literals per language. Fall back to a regex tokenizer for unknown file types (config, yaml, sql, md).
+3. Split into sub-words. Count frequency per term and keep up to 3 short context snippets (≈200 chars each).
+4. **SAFE sources:**
+   - Vocabularies: English, Turkish (including common inflections), programming words and abbreviations (`dto ctx repo btn impl cfg`, …).
+   - Language keywords and stdlib names.
+   - Dependency manifests (`package.json`, `*.csproj`, `pom.xml`, `requirements*.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`), giving package and namespace roots.
+5. **SENSITIVE sources:**
+   - git authors and emails; the org and user parts of remote URLs.
+   - The OS username and home path.
+   - Internal domains from config.
+   - `terms.yaml`.
+   - A names gazetteer (TR + EN first names; also SENSITIVE).
+6. Remaining candidates go to the **LLM classifier** (section 9) if a backend is configured. Otherwise they stay UNKNOWN, which means pseudonymized in strict mode.
+7. Write the vault and produce a review list. `mahlas review` (TUI) lets the user accept or flip decisions, and the result is written to `terms.yaml`.
+8. Incremental scans are keyed by file content hash, and `mahlas scan --changed` uses the git diff.
+
+Typical flow: scan once (on the home PC with a GPU, or anywhere with no LLM), review, commit `terms.yaml`, then work. The runtime machine needs no GPU.
+
+---
+
+## 9. Local LLM layer (optional, any model)
+
+### 9.1 Backends
+```python
+class LLMBackend(Protocol):
+    async def complete_json(self, messages: list[Msg], schema: dict, *, max_tokens: int) -> dict: ...
+```
+- `openai_compat`: covers Ollama `/v1`, llama.cpp server, LM Studio, vLLM, LocalAI, Jan, KoboldCpp. It uses `response_format` JSON schema when the server supports it and otherwise prompt-only JSON.
+- `ollama`: the native API with `format: <schema>`.
+- `null`: rules-only mode.
+- **Guard:** refuse a `base_url` that is not loopback or a private network address unless `--allow-remote-llm` is set. A remote classifier defeats the purpose.
+
+### 9.2 Tasks
+- **T1 Term classification** (the main task). Input: a batch of terms, each with a few contexts. Output per term: `{term, category, sensitive: bool, confidence}`.
+- **T2 Free-text NER.** Find names and orgs inside comments, docs and commit messages, Turkish included (`Ahmet Bey'e sor`). Results become terms.
+- **T3 Deep review** (optional). Long-context review of one file or module: "what here is identifying?" This is the only task where 128k–256k context models help.
+
+### 9.3 Robustness
+- temperature 0, a fixed few-shot prompt, JSON schema validation, JSON repair, and up to 2 retries.
+- `confidence < threshold` leaves the term UNKNOWN. In strict mode it stays pseudonymized: fail-closed.
+- Every result is cached in the vault. A term is classified once per project.
+
+### 9.4 Sizing
+- Batches of 30–80 terms × ≤3 contexts come to ≈8–16k tokens per call. A 7–14B instruct model with a 16–32k context is enough.
+- **256k context is not needed for T1/T2.** Huge contexts cost VRAM (KV cache) and speed. Use them only for T3.
+- The worker runs with configurable concurrency and never blocks requests.
+
+### 9.5 Eval harness
+- `evals/terms.yaml` is a labeled set: sensitive or safe, with categories, Turkish and English.
+- `mahlas eval --backend ollama --model X` reports precision and recall for SENSITIVE. **Recall matters most.** Results go to `docs/model-results.md`, and the community can add rows for their models.
+
+---
+
+## 10. Claude Code integration
+
+### 10.1 `mahlas claude [claude args…]` (recommended UX)
+1. Find the project root (git root or cwd) and load or create `.mahlas/`.
+2. Warn if the scan is stale. Offer `mahlas scan --changed`.
+3. Start the proxy on a free localhost port. Session = this process.
+4. Spawn `claude` with:
+   - `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`
+   - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (verify the name and effect on day 1)
+5. Forward stdio and signals. Stop the proxy when `claude` exits.
+
+`mahlas serve` is daemon mode for manual setups: the user exports `ANTHROPIC_BASE_URL` themselves. Projects are distinguished by the cwd in the system prompt or a header.
+
+### 10.2 What Claude Code sends (all of it must be covered)
+- The system prompt, including environment info: cwd (absolute path with the OS username), platform, git branch, git status, and recent commit messages and authors.
+- CLAUDE.md and memory files.
+- Tool results: `Read` (with line numbers, kept intact by I1), `Grep`, `Glob`, `Bash` output, `git diff`, and MCP tool results.
+- MCP tool definitions (names and descriptions).
+- Subagent requests and small/fast-model background requests (titles, summaries, compaction). All of them go through the base URL.
+- `count_tokens`.
+- Pasted images (media policy).
+
+### 10.3 Tool-specific notes
+- **Edit / MultiEdit:** `old_string` must reverse byte-exact (I2, I5). Test this against real files.
+- **Write:** content is reversed. Secrets placed as `MAHLAS_SECRET_…` are reversed to the real value, which is intended because config edits must stay correct.
+- **Bash:** the command is reversed (real paths and names), and its output is forwarded (pseudonymized).
+- **Glob/Grep patterns:** reversed (`**/Velmora*.cs` → `**/Globex*.cs`).
+- **WebFetch:** a reversed URL can point to a real internal host, which Claude Code fetches locally. That is fine; the content comes back forwarded.
+- **TodoWrite and user-visible text:** reversed, so the user sees real names.
+- **Compaction summaries:** generated from pseudonyms and reversed on display. When resent, I3 guarantees the same bytes.
+- **`/resume` of a session created without mahlas:** its raw history is simply forwarded. That is fine.
+
+### 10.4 Auth modes (verify on day 1)
+- `ANTHROPIC_API_KEY` → `x-api-key`: should work.
+- `ANTHROPIC_AUTH_TOKEN` → `Authorization: Bearer`: should work (LLM-gateway style).
+- Subscription login (OAuth): **unknown.** Check whether Claude Code sends the token to a custom base URL and whether upstream accepts it. Document the result.
+
+---
+
+## 11. Performance
+
+- Claude Code resends the whole history every turn: payloads of 0.3–1 MB, mostly repeated.
+- **Block-level memo cache:** key = `sha256(block_text) + vault_version + policy_hash` → transformed text plus spans. History blocks hit the cache, so only new blocks cost work. The same applies to the leak guard.
+- pyahocorasick (C) for the term, alias and leak automata. Regex detectors are precompiled and run per block (cached).
+- Targets: added p50 latency < 20 ms per request on a warm cache. The streaming delay is at most one holdback window (≈ max alias length chars).
+- The hot path never touches the vault DB synchronously. New surface pairs are written by the writer task, and the in-memory snapshot is updated first.
+
+---
+
+## 12. Audit and inspection
+
+- `.mahlas/audit/YYYY-MM-DD.jsonl`, one line per request: id, time, endpoint, model, byte sizes, replacement counts per kind, leak-guard result, unknown terms introduced. With `audit.payloads = true`, the full **pseudonymized** payload (what actually left) is stored too.
+- `mahlas inspect last|<id>`: a side-by-side diff of local vs. sent.
+- `mahlas review`: a TUI for UNKNOWN and LLM-suggested terms.
+- `mahlas doctor`: config sanity, backend reachability, and `--canary` (section 13).
+- Later: a localhost web dashboard (sessions, mappings, blocks).
+
+---
+
+## 13. Testing strategy
+
+| Layer | What |
+|---|---|
+| Unit | splitter (including acronyms, digits, Turkish), casing (`IŞIK`, `İstanbul`), each detector (with valid and invalid checksums), alias constraints |
+| Property (hypothesis) | I1, I2, I3, I4 on random text containing random terms, secrets and PII |
+| Stream fuzz | Recorded SSE streams × random re-chunking (including splits inside UTF-8 multibyte chars and inside aliases) → I7 |
+| Protocol | Request walker over all block types; thinking byte-identity (I5); tool JSON escaping with secrets containing `"` and `\` |
+| Edit exactness | Synthetic repo → scripted Edit/MultiEdit via reversed tool input → `old_string` found exactly once in the real file |
+| Leak / canary | A synthetic repo full of canary terms, secrets and PII → replay recorded Claude Code sessions through the proxy → assert that egress contains no canary (I6). Also exposed as `mahlas doctor --canary` |
+| Replay E2E | Phase-0 recorder captures real Claude Code ↔ API traffic (use synthetic repos only) → replay against a mock upstream (respx) |
+| LLM | `mahlas eval` on the labeled set; never in unit tests (no network) |
+
+---
+
+## 14. Milestones (each one must leave something usable)
+
+**M0: Transparent proxy and recorder**
+- `mahlas serve` passes `/v1/messages` (stream and non-stream) and `count_tokens` through unchanged. `--record` writes request/response fixtures.
+- ✅ Claude Code works normally through it. Day-1 questions (section 15) are answered and written in `docs/claude-code-notes.md`.
+
+**M1: Core engine with manual policy**
+- Splitter, matcher, alias generator, casing, structured detectors, span resolver, forward/reverse.
+- `terms.yaml` and vault. Request walker, non-stream reverse, TextReverser, ToolJson buffer, thinking passthrough. Leak guard, fail-closed errors, audit (counts).
+- ✅ Invariants I1–I8 pass. A canary repo session through Claude Code shows zero leaks, and edits apply correctly. **This is already useful for users.**
+
+**M2: Discovery**
+- `mahlas scan` (tree-sitter, vocabularies, manifests, git), strict unknown-term pass, `mahlas review` TUI, incremental scan, block memo cache.
+- ✅ On a real-sized repo (sanitized), scan finishes in under a minute without an LLM, and the false-positive rate is acceptable.
+
+**M3: Local LLM**
+- Backends (`openai_compat`, `ollama`, `null`), the T1/T2 prompts, the async worker, `mahlas eval` with the dataset.
+- ✅ At least 2 local models evaluated, with results documented.
+
+**M4: UX and trust**
+- `mahlas claude` wrapper, `mahlas inspect`, `mahlas doctor --canary`, `inject_note`, media policy, packaging (`uvx mahlas`), README with an honest threat model.
+
+**M5: Expansion**
+- OpenAI-compatible upstream and client adapter (Codex CLI, Aider, Continue, …), incremental tool-JSON reverse, batches API, web dashboard, and an optional single binary.
+
+---
+
+## 15. Verify on day 1 (record the answers in `docs/claude-code-notes.md`)
+
+1. Does Claude Code send **all** model traffic (main, subagents, small/fast model, compaction) to `ANTHROPIC_BASE_URL`?
+2. Which auth modes work through a custom base URL (API key, auth token, subscription OAuth)?
+3. Which other hosts does Claude Code contact (telemetry, error reporting, OAuth, update checks), and does any of them carry code or prompt content? Check with mitmproxy. Which env vars disable the non-essential ones?
+4. Which endpoints are hit exactly? Is `count_tokens` used?
+5. Does Claude Code send `accept-encoding: gzip` or use HTTP/2 to the base URL?
+6. What is in `metadata.user_id` (is a session id usable)?
+7. UX check: how does Claude Code render a tool call whose `input_json_delta` arrives as a single delta?
+
+---
+
+## 16. Tech stack
+
+- Python ≥ 3.12, `uv`
+- Starlette (or FastAPI with raw `Request` / `StreamingResponse`) and uvicorn
+- `httpx[http2]`
+- `pyahocorasick`
+- `tree-sitter` and `tree-sitter-language-pack`
+- `pydantic` v2 (config and models)
+- `typer` (CLI), `textual` / `rich` (TUI)
+- `sqlite3` (stdlib)
+- Tests: `pytest`, `pytest-asyncio`, `hypothesis`, `respx`
+- Distribution: `uvx mahlas` / `pipx install mahlas`. Later, PyInstaller or Nuitka for a single binary, or a Go port of the hot path if profiling demands it.
+
+---
+
+## 17. Repo layout
+
+```
+mahlas/
+├── CLAUDE.md
+├── README.md
+├── pyproject.toml
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── THREAT_MODEL.md
+│   ├── PROGRESS.md
+│   ├── claude-code-notes.md
+│   └── model-results.md
+├── src/mahlas/
+│   ├── cli.py                    # serve | claude | scan | review | inspect | doctor | eval
+│   ├── config.py                 # mahlas.toml (pydantic-settings)
+│   ├── proxy/
+│   │   ├── app.py                # routes, endpoint policy, error shaping
+│   │   ├── upstream.py           # httpx client, header forwarding
+│   │   └── anthropic/
+│   │       ├── request_walker.py
+│   │       ├── response_walker.py
+│   │       ├── sse.py            # parser / serializer
+│   │       └── stream.py         # per-block state machine, TextReverser, ToolJsonBuffer
+│   ├── core/
+│   │   ├── split.py              # sub-word splitting
+│   │   ├── casing.py
+│   │   ├── matcher.py            # automata (terms, aliases, leak)
+│   │   ├── aliasgen.py
+│   │   ├── spans.py              # collect + resolve + rewrite
+│   │   ├── transform.py          # forward / reverse (+ JSON-aware reverse)
+│   │   ├── detectors/            # secrets.py, pii.py (email, ip, phone, iban, tckn, card), urls.py
+│   │   ├── leakguard.py
+│   │   ├── policy.py             # strict/balanced, sticky session rules
+│   │   └── cache.py              # block memo cache
+│   ├── vault/
+│   │   ├── store.py              # SQLite, writer task, snapshots
+│   │   └── termsfile.py          # terms.yaml load/save
+│   ├── discovery/
+│   │   ├── scanner.py
+│   │   ├── treesitter.py
+│   │   ├── manifests.py
+│   │   ├── gitmeta.py
+│   │   └── vocab/                # english.txt, turkish.txt, programming.txt, names_tr.txt, names_en.txt
+│   ├── llm/
+│   │   ├── backend.py            # protocol + locality guard
+│   │   ├── openai_compat.py
+│   │   ├── ollama.py
+│   │   ├── null.py
+│   │   ├── classifier.py         # batching, validation, repair, caching
+│   │   ├── worker.py
+│   │   └── prompts/              # classify_terms.md, ner_freetext.md, deep_review.md
+│   ├── audit/
+│   │   ├── log.py
+│   │   └── inspect.py
+│   └── tui/review.py
+├── tests/
+│   ├── unit/
+│   ├── property/
+│   ├── stream/
+│   ├── protocol/
+│   ├── e2e/
+│   └── fixtures/
+│       ├── repos/                # synthetic C#, TS, Python repos with canaries
+│       └── sse/                  # recorded streams
+└── evals/
+    └── terms.yaml
+```
+
+---
+
+## 18. Example `mahlas.toml`
+
+```toml
+[proxy]
+host = "127.0.0.1"
+port = 0                         # 0 = random (wrapper mode)
+upstream = "https://api.anthropic.com"
+unknown_endpoint_policy = "block"
+media_policy = "warn"            # block | warn | allow
+inject_note = true
+
+[policy]
+mode = "strict"                  # strict | balanced
+min_term_len = 3
+substring_min_len = 5
+anonymize_uuids = false
+
+[scan]
+exclude = ["node_modules", "bin", "obj", "dist", ".venv"]
+languages = "auto"
+
+[llm]
+backend = "openai_compat"        # openai_compat | ollama | null
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen-14b-instruct"      # any local model
+batch_size = 50
+concurrency = 2
+confidence_threshold = 0.7
+allow_remote = false
+
+[audit]
+enabled = true
+payloads = false
+```
