@@ -121,17 +121,23 @@ class AnthropicPipeline:
                     counts["term"] += 1
             return "".join(parts)
 
-        walker = RequestWalker(fwd, self.media_policy)
-        try:
-            out = walker.walk(data)
-        except MediaBlocked as e:
-            raise ProxyError(
-                f"{e.args[0]} content is blocked by media_policy", "invalid_request_error"
-            ) from e
+        # A secret or PII value first recognised in a later block (by its context)
+        # may sit raw in an earlier block. When this request taught the engine new
+        # values, walk once more so they are replaced everywhere.
+        for _attempt in range(2):
+            counts.clear()
+            epoch = self.t.epoch
+            walker = RequestWalker(fwd, self.media_policy)
+            try:
+                out = walker.walk(data)
+            except MediaBlocked as e:
+                raise ProxyError(
+                    f"{e.args[0]} content is blocked by media_policy", "invalid_request_error"
+                ) from e
+            if self.t.epoch == epoch:
+                break
         if walker.media_seen:
-            log.warning(
-                "request %s carries %d image/document block(s)", request_id, walker.media_seen
-            )
+            log.warning("request %s: %d media block(s)", request_id, walker.media_seen)
         if self.add_note:
             out = inject_note(out)
 

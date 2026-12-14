@@ -207,3 +207,18 @@ def test_edit_old_string_matches_real_file_exactly() -> None:
             old_real = t.reverse(old_alias)
             assert real.count(old_real) == 1
             assert old_real == "".join(real.splitlines(keepends=True)[i:j])
+
+
+def test_secret_learned_in_a_later_block_is_replaced_in_earlier_ones() -> None:
+    t = make_transformer()
+    body = {
+        "messages": [
+            {
+                "role": "user",
+                "content": "the value Qz8hunter2xyz shows up here first, without context",
+            },
+            {"role": "user", "content": 'config: password = "Qz8hunter2xyz"'},
+        ]
+    }
+    _, out = prepare(t, body)  # must not be blocked by the leak guard
+    assert "Qz8hunter2xyz" not in json.dumps(out)

@@ -38,7 +38,7 @@ class ScanConfig(_Section):
 
 
 class VocabConfig(_Section):
-    en_zipf: float = 3.0
+    en_zipf: float = 2.5
     tr_zipf: float = 3.5
 
 

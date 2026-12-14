@@ -20,7 +20,7 @@ from pathlib import Path
 
 from mahlas.core.casing import fold
 from mahlas.core.detectors.secrets import detect_secrets
-from mahlas.core.split import iter_subwords, subwords
+from mahlas.core.split import is_hex_literal, iter_subwords, subwords
 from mahlas.discovery import manifests
 from mahlas.discovery.gitmeta import IdentityHints, git_files, identity_hints
 from mahlas.discovery.vocabulary import Vocabulary
@@ -117,6 +117,8 @@ class Scanner:
         contexts: dict[str, tuple[int, str]] = {}
         for line_no, line in enumerate(text.splitlines(), 1):
             for s, e in iter_subwords(line):
+                if is_hex_literal(line, s, e):
+                    continue
                 surface = line[s:e]
                 norm = fold(surface)
                 if not self.is_candidate(norm):

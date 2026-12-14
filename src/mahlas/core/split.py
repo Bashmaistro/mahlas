@@ -103,3 +103,17 @@ def iter_subwords(text: str) -> Iterator[tuple[int, int]]:
         base = m.start()
         for s, e in subword_spans(run):
             yield base + s, base + e
+
+
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def is_hex_literal(text: str, start: int, end: int) -> bool:
+    """``text[start:end]`` is the ``xffff`` part of a ``0xffff`` literal."""
+    return (
+        start > 0
+        and text[start - 1] == "0"
+        and text[start] in "xX"
+        and end - start > 1
+        and all(c in _HEX for c in text[start + 1 : end])
+    )

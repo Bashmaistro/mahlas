@@ -23,7 +23,7 @@ from mahlas.core.detectors.pii import detect_pii, make_fake
 from mahlas.core.detectors.secrets import PLACEHOLDER_RE, detect_secrets
 from mahlas.core.matcher import Automaton
 from mahlas.core.spans import Kind, Span, resolve_by_priority, resolve_leftmost_longest, rewrite
-from mahlas.core.split import is_boundary, iter_subwords
+from mahlas.core.split import is_boundary, is_hex_literal, iter_subwords
 
 MatchMode = Literal["substring", "boundary"]
 SUBSTRING_CATEGORIES = frozenset({"org", "person", "product", "codename", "domain"})
@@ -364,7 +364,7 @@ class Transformer:
         for m in _OPAQUE_RUN.finditer(text):
             opaque.append((m.start(), m.end()))
         for s, e in iter_subwords(text):
-            if e - s < self.min_term_len or text[s].isdigit():
+            if e - s < self.min_term_len or text[s].isdigit() or is_hex_literal(text, s, e):
                 continue
             if opaque and any(a <= s and e <= b for a, b in opaque):
                 continue
@@ -376,9 +376,13 @@ class Transformer:
         """Words in model-written text outside replaced spans are known upstream."""
         if not self.strict:
             return
+        spans = sorted(replaced, key=lambda sp: sp.start)
+        i = 0
         for s, e in iter_subwords(text):
-            if any(sp.start < e and s < sp.end for sp in replaced):
-                continue
+            while i < len(spans) and spans[i].end <= s:
+                i += 1
+            if i < len(spans) and spans[i].start < e:
+                continue  # overlaps a replaced span
             norm = fold(text[s:e])
             if norm not in self.terms and self.is_unknown(norm):
                 self.learned_safe.add(norm)
