@@ -11,7 +11,9 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development.** See [docs/PROGRESS.md](docs/PROGRESS.md). Not usable for real work yet.
+**Status: early development (M0 + M1 done).** See [docs/PROGRESS.md](docs/PROGRESS.md). It works
+with a hand-written `terms.yaml`; automatic discovery (`mahlas scan`) is not there yet. Do not rely on
+it for real confidential code until it has been tested by more people.
 
 ## How it works (short)
 
@@ -28,6 +30,21 @@ Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 mahlas is **not** a compliance certification. It does not hide algorithms, architecture, business rules,
 magic numbers, images or PDFs. Claude may still infer who a client is from well-known public API shapes.
 Read the threat model (ARCHITECTURE §1) before relying on it.
+
+## Try it
+
+```bash
+cd your-project
+uvx --from git+https://github.com/Bashmaistro/mahlas mahlas init   # writes .mahlas/terms.yaml
+# edit .mahlas/terms.yaml: list your company, client, product and codename terms
+uvx --from git+https://github.com/Bashmaistro/mahlas mahlas serve
+# second terminal:
+ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
+```
+
+Secrets (API keys, passwords, private keys, JWTs) and structured PII (emails, IPs, phones, IBAN,
+TCKN, card numbers) are detected automatically. What left the machine is logged as counts in
+`.mahlas/audit/`. `.mahlas/.gitignore` keeps the vault local and lets you commit `terms.yaml`.
 
 ## Development
 

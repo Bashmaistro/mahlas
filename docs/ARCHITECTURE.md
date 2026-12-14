@@ -139,7 +139,8 @@ Reverse matching uses the **same mode** as forward for each term. This keeps the
   1. Not in any vocabulary (English, Turkish, programming).
   2. Not present anywhere in the repo term index.
   3. **Prefix-free and substring-free** against every other alias. Without this, streaming holdback and substring reverse are ambiguous.
-  4. Length ≥ 5.
+  4. Length ≥ 5 and ≥ the term's length (makes casing transfer injective).
+  5. **Self-synchronizing:** the first letter comes from a set (`gjkpvz`) used nowhere else in any alias or placeholder. With prefix-freedom this makes the alias set substring- and overlap-free by construction, so no spurious alias can be read across an alias and its neighbours.
 - On collision, rehash with a counter.
 - The pair is stored in the vault, which makes it stable across sessions.
 
@@ -168,6 +169,8 @@ Format-preserving fakes let Claude still reason about validation code. Fakes mus
 
 UUIDs and git hashes: not sensitive by default. There is a config switch.
 
+Once a secret or PII value is known it is replaced **anywhere** it appears, context or not, and the leak guard checks it anywhere. Fakes are prefix- and substring-free among themselves, so reverse needs no context checks.
+
 ### 4.8 Forward algorithm (per text field)
 
 1. **Collect spans**, priority secret > structured PII > sensitive term > unknown term:
@@ -175,8 +178,9 @@ UUIDs and git hashes: not sensitive by default. There is a config switch.
    - the term automaton (pyahocorasick over case-folded keys, filtered by match mode), then
    - the unknown-term pass: split into sub-words and check each against the SAFE and SENSITIVE sets. In `strict` mode, unknown sub-words become UNKNOWN-pseudonymized and are queued for the LLM worker.
 2. **Resolve overlaps**: keep higher priority, then the longer span.
-3. **Rewrite once**, left to right, touching only those spans.
-4. Record the observed surface pairs in the vault.
+3. **Rewrite**, left to right, touching only those spans.
+4. A replacement changes its neighbours, which can make an adjacent boundary-mode term a real sub-word. Re-scan the kept segments for terms until stable.
+5. Record the observed surface pairs in the vault.
 
 ### 4.9 Reverse algorithm
 
