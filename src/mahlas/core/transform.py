@@ -12,22 +12,30 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from collections.abc import Iterable
+from collections import OrderedDict
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
 from mahlas.core import aliasgen
 from mahlas.core.casing import apply_alias_case, derive_original, fold
 from mahlas.core.detectors.pii import detect_pii, make_fake
-from mahlas.core.detectors.secrets import detect_secrets
+from mahlas.core.detectors.secrets import PLACEHOLDER_RE, detect_secrets
 from mahlas.core.matcher import Automaton
 from mahlas.core.spans import Kind, Span, resolve_by_priority, resolve_leftmost_longest, rewrite
-from mahlas.core.split import is_boundary
+from mahlas.core.split import is_boundary, iter_subwords
 
 MatchMode = Literal["substring", "boundary"]
 SUBSTRING_CATEGORIES = frozenset({"org", "person", "product", "codename", "domain"})
 PLACEHOLDER_PREFIX = "MAHLAS_SECRET_"
 LOOKAHEAD = 2  # is_boundary(text, end) reads text[end] and text[end + 1]
+UNKNOWN_SOURCE = "unknown"
+OPAQUE_RUN_LEN = 24  # long letter+digit runs (hashes, ids) are not words
+CACHE_MIN_CHARS = 64
+Segments = list[tuple[str, str | None]]
+_OPAQUE_RUN = re.compile(
+    r"(?=[A-Za-z0-9+/=_-]{24})(?=[A-Za-z+/=_-]*\d)(?=[0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]+"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,8 +118,14 @@ class Transformer:
         extra_secret_patterns: Iterable[re.Pattern[str]] = (),
         substring_min_len: int = 5,
         min_term_len: int = 3,
+        strict: bool = False,
+        is_safe_word: Callable[[str], bool] | None = None,
+        cache_size: int = 20_000,
     ) -> None:
         self._key = key
+        self.strict = strict
+        self.is_safe_word = is_safe_word
+        self.cache_size = cache_size
         self.extra_secret_patterns = list(extra_secret_patterns)
         self.substring_min_len = substring_min_len
         self.min_term_len = min_term_len
@@ -127,9 +141,18 @@ class Transformer:
         self.fake_f2o: dict[str, str] = {}
         self.secrets = SecretStore()
         self.journal: list[JournalEntry] = []
+        self.learned_safe: set[str] = set()
+        """Words the model wrote itself: already known upstream, so SAFE for this session."""
+        self._unknown_memo: dict[str, bool] = {}
 
-        self.version = 0
-        self._built = -1
+        # Change counters. ``epoch`` invalidates the forward and leak caches; unknown
+        # terms never bump it (see forward_segments).
+        self.epoch = 0
+        self._v_terms = self._v_known = self._v_rev = 0
+        self._b_terms = self._b_known = self._b_rev = self._b_prefix = -1
+        self._fwd_cache: OrderedDict[str, Segments] = OrderedDict()
+        self._leak_cache: OrderedDict[str, list[str]] = OrderedDict()
+        self._cache_epoch = 0
         self._terms_auto: Automaton[str] = Automaton([])
         self._known_auto: Automaton[tuple[str, str]] = Automaton([])
         self._rev_auto: Automaton[tuple[str, str]] = Automaton([])
@@ -155,13 +178,23 @@ class Transformer:
         self.safe.discard(norm)
         if norm not in self.variants:
             self._new_variant(norm, base=term)
-        self.version += 1
+        if source != UNKNOWN_SOURCE:
+            self._v_terms += 1
+            self.epoch += 1
+            self._unknown_memo.pop(norm, None)
         return info
 
-    def add_safe(self, term: str) -> None:
+    def add_safe(self, term: str, *, override: bool = False) -> None:
+        """Mark ``term`` SAFE. ``override`` (a user decision) also drops a SENSITIVE term."""
         norm = fold(term)
-        if norm not in self.terms:
-            self.safe.add(norm)
+        if norm in self.terms:
+            if not override:
+                return
+            del self.terms[norm]
+            self._v_terms += 1
+        self.safe.add(norm)
+        self._unknown_memo.pop(norm, None)
+        self.epoch += 1
 
     def term_id(self, norm: str) -> str:
         """Stable, non-reversible id for error messages and audit (never the term)."""
@@ -176,7 +209,7 @@ class Transformer:
         self.variants.setdefault(term, []).append(v)
         self.by_alias[alias] = v
         self.aliases.add(alias)
-        self.version += 1
+        self._v_rev += 1
 
     def load_surface(self, original: str, alias: str) -> None:
         self.o2a[original] = alias
@@ -185,14 +218,22 @@ class Transformer:
     def load_fake(self, kind: str, original: str, fake: str) -> None:
         self.fake_o2f[(kind, original)] = fake
         self.fake_f2o[fake] = original
-        self.version += 1
+        self._v_known += 1
+        self._v_rev += 1
+        self.epoch += 1
 
     # ------------------------------------------------------------ registration
 
     def _forbidden_alias(self, word: str) -> bool:
-        if word in self.safe:
+        if word in self.safe or word in self.learned_safe:
             return True
-        return any(t in word or word in t for t in self.terms)
+        if self.is_safe_word is not None and self.is_safe_word(word):
+            return True  # an alias must not be a real word
+        n = len(word)
+        subs = {word[i:j] for i in range(n) for j in range(i + self.min_term_len, n + 1)}
+        if any(sub in self.terms for sub in subs):
+            return True
+        return any(word in t for t, info in self.terms.items() if info.source != UNKNOWN_SOURCE)
 
     def _new_variant(self, norm: str, base: str) -> Variant:
         n = len(self.variants.get(norm, []))
@@ -233,7 +274,9 @@ class Transformer:
                 break
             counter += 1
         self.secrets.add(value, ph)
-        self.version += 1
+        self._v_known += 1
+        self._v_rev += 1
+        self.epoch += 1
         return ph
 
     def _fake(self, kind: str, original: str) -> str:
@@ -254,21 +297,92 @@ class Transformer:
     # ------------------------------------------------------------ automata
 
     def _ensure(self) -> None:
-        if self._built == self.version:
+        """Automata used by forward and the leak guard (sensitive terms, known values)."""
+        if self._b_terms != self._v_terms:
+            self._terms_auto = Automaton(
+                (n, n) for n, info in self.terms.items() if info.source != UNKNOWN_SOURCE
+            )
+            self._b_terms = self._v_terms
+        if self._b_known != self._v_known:
+            known: list[tuple[str, tuple[str, str]]] = [
+                (v, ("secret", "")) for v in self.secrets.values()
+            ]
+            known += [(orig, ("pii", kind)) for (kind, orig) in self.fake_o2f]
+            self._known_auto = Automaton(known)
+            self._b_known = self._v_known
+
+    def _ensure_rev(self) -> None:
+        if self._b_rev == self._v_rev:
             return
-        self._terms_auto = Automaton((n, n) for n in self.terms)
-        known: list[tuple[str, tuple[str, str]]] = [
-            (v, ("secret", "")) for v in self.secrets.values()
-        ]
-        known += [(orig, ("pii", kind)) for (kind, orig) in self.fake_o2f]
-        self._known_auto = Automaton(known)
         rev: list[tuple[str, tuple[str, str]]] = [(a, ("alias", a)) for a in self.by_alias]
         rev += [(fold(p), ("ph", p)) for p in self.secrets.placeholders()]
         rev += [(fold(f), ("fake", f)) for f in self.fake_f2o]
         self._rev_auto = Automaton(rev)
-        self._rev_prefixes = frozenset(k[:i] for k, _ in rev for i in range(1, len(k)))
         self._rev_max = self._rev_auto.max_len
-        self._built = self.version
+        self._b_rev = self._v_rev
+
+    def _ensure_prefixes(self) -> None:
+        self._ensure_rev()
+        if self._b_prefix == self._v_rev:
+            return
+        self._rev_prefixes = frozenset(k[:i] for k in self._rev_auto.keys for i in range(1, len(k)))
+        self._b_prefix = self._v_rev
+
+    # ------------------------------------------------------------ unknown terms
+
+    def is_unknown(self, norm: str) -> bool:
+        """Strict mode: a sub-word that is pseudonymized because nothing says it is safe."""
+        memo = self._unknown_memo.get(norm)
+        if memo is not None:
+            return memo
+        info = self.terms.get(norm)
+        if info is not None:
+            result = info.source == UNKNOWN_SOURCE  # sticky for the session (D8)
+        else:
+            result = not (
+                len(norm) < self.min_term_len
+                or norm.isdigit()
+                or norm in self.safe
+                or norm in self.learned_safe
+                or self._looks_like_alias(norm)
+                or (self.is_safe_word is not None and self.is_safe_word(norm))
+            )
+        self._unknown_memo[norm] = result
+        return result
+
+    def _is_matchable(self, norm: str) -> bool:
+        info = self.terms.get(norm)
+        return info is not None and info.source != UNKNOWN_SOURCE
+
+    def _looks_like_alias(self, norm: str) -> bool:
+        if not norm or norm[0] not in aliasgen.ONSET_FIRST:
+            return False
+        return any(norm[:i] in self.by_alias for i in range(aliasgen.MIN_ALIAS_LEN, len(norm) + 1))
+
+    def _unknown_spans(self, text: str) -> Iterable[Span]:
+        opaque = [(m.start(), m.end()) for m in PLACEHOLDER_RE.finditer(text)]
+        for m in _OPAQUE_RUN.finditer(text):
+            opaque.append((m.start(), m.end()))
+        for s, e in iter_subwords(text):
+            if e - s < self.min_term_len or text[s].isdigit():
+                continue
+            if opaque and any(a <= s and e <= b for a, b in opaque):
+                continue
+            norm = fold(text[s:e])
+            if self.is_unknown(norm):
+                yield Span(s, e, Kind.UNKNOWN, norm)
+
+    def learn_safe(self, text: str, replaced: list[Span]) -> None:
+        """Words in model-written text outside replaced spans are known upstream."""
+        if not self.strict:
+            return
+        for s, e in iter_subwords(text):
+            if any(sp.start < e and s < sp.end for sp in replaced):
+                continue
+            norm = fold(text[s:e])
+            if norm not in self.terms and self.is_unknown(norm):
+                self.learned_safe.add(norm)
+                self._unknown_memo[norm] = False
 
     # ------------------------------------------------------------ forward
 
@@ -305,9 +419,15 @@ class Transformer:
                 spans.append(Span(s, s + len(value), Kind.PII, pkind))
         for s, e, norm in self._term_spans(text, fold(text)):
             spans.append(Span(s, e, Kind.TERM, norm))
+        if self.strict:
+            spans.extend(self._unknown_spans(text))
         return resolve_by_priority(spans)
 
     def _forward_one(self, sp: Span, surface: str) -> str:
+        if sp.kind == Kind.UNKNOWN:
+            if sp.ref not in self.terms:
+                self.add_term(surface, "other", "boundary", source=UNKNOWN_SOURCE)
+            return self._alias_surface(sp.ref, surface)
         if sp.kind == Kind.TERM:
             return self._alias_surface(sp.ref, surface)
         if sp.kind == Kind.SECRET:
@@ -322,7 +442,28 @@ class Transformer:
         the text around it, which can turn a boundary-mode term next to it into a
         real sub-word, so kept segments are re-scanned for terms until stable.
         """
-        segs: list[tuple[str, str | None]] = []
+        self._check_cache_epoch()
+        cached = self._fwd_cache.get(text) if len(text) >= CACHE_MIN_CHARS else None
+        if cached is not None:
+            self._fwd_cache.move_to_end(text)
+            return cached
+        segs = self._forward_segments(text)
+        if len(text) >= CACHE_MIN_CHARS:
+            # Valid until the epoch changes: unknown terms found later cannot occur
+            # in this text as plain words, since all its sub-words were classified now.
+            self._fwd_cache[text] = segs
+            if len(self._fwd_cache) > self.cache_size:
+                self._fwd_cache.popitem(last=False)
+        return segs
+
+    def _check_cache_epoch(self) -> None:
+        if self._cache_epoch != self.epoch:
+            self._fwd_cache.clear()
+            self._leak_cache.clear()
+            self._cache_epoch = self.epoch
+
+    def _forward_segments(self, text: str) -> Segments:
+        segs: Segments = []
         pos = 0
         for sp in self.forward_spans(text):
             surface = text[sp.start : sp.end]
@@ -333,7 +474,9 @@ class Transformer:
             if len(segs) == 1:
                 break
             out = "".join(o if r is None else r for o, r in segs)
-            hits = list(self._term_spans(out, fold(out)))
+            hits = [(s, e, n) for s, e, n in self._term_spans(out, fold(out))]
+            if self.strict:
+                hits += [(sp.start, sp.end, sp.ref) for sp in self._unknown_spans(out)]
             if not hits:
                 break
             new: list[tuple[str, str | None]] = []
@@ -342,7 +485,7 @@ class Transformer:
             for orig, repl in segs:
                 width = len(orig if repl is None else repl)
                 inside = [
-                    Span(s - at, e - at, Kind.TERM, n)
+                    Span(s - at, e - at, Kind.TERM if self._is_matchable(n) else Kind.UNKNOWN, n)
                     for s, e, n in hits
                     if repl is None and at <= s and e <= at + width
                 ]
@@ -373,7 +516,7 @@ class Transformer:
     def _reverse_spans(self, text: str, raw: list[tuple[int, int]] | None = None) -> list[Span]:
         """Resolved reverse spans. ``raw`` collects every key occurrence before
         boundary checks (the stream reverser holds those back near the end)."""
-        self._ensure()
+        self._ensure_rev()
         cands: list[Span] = []
         for s, e, (typ, key) in self._rev_auto.iter(fold(text)):
             if raw is not None:
@@ -414,7 +557,9 @@ class Transformer:
     def reverse(self, text: str) -> str:
         if not text:
             return text
-        return rewrite(text, self._reverse_spans(text), self._reverse_one)
+        spans = self._reverse_spans(text)
+        self.learn_safe(text, spans)
+        return rewrite(text, spans, self._reverse_one)
 
     def text_reverser(self) -> TextReverser:
         return TextReverser(self)
@@ -425,6 +570,18 @@ class Transformer:
         """Ids of original sensitive values present in ``text`` (I6). Never the values."""
         if not text:
             return []
+        self._check_cache_epoch()
+        cached = self._leak_cache.get(text) if len(text) >= CACHE_MIN_CHARS else None
+        if cached is not None:
+            return cached
+        hits = self._leaks(text)
+        if len(text) >= CACHE_MIN_CHARS:
+            self._leak_cache[text] = hits
+            if len(self._leak_cache) > self.cache_size:
+                self._leak_cache.popitem(last=False)
+        return hits
+
+    def _leaks(self, text: str) -> list[str]:
         self._ensure()
         hits = [self.term_id(norm) for _, _, norm in self._term_spans(text, fold(text))]
         for _, _, (typ, ref) in self._known_auto.iter(text):
@@ -443,17 +600,23 @@ class TextReverser:
         self._t = t
         self._buf = ""
         self._ctx = ""  # last character already consumed: left context for boundaries
+        self._seen: list[str] = []  # upstream text, for learn_safe at flush
 
     def feed(self, chunk: str) -> str:
         self._buf += chunk
+        self._seen.append(chunk)
         return self._emit(final=False)
 
     def flush(self) -> str:
-        return self._emit(final=True)
+        out = self._emit(final=True)
+        if self._t.strict and self._seen:
+            whole = "".join(self._seen)
+            self._t.learn_safe(whole, self._t._reverse_spans(whole))
+        return out
 
     def _emit(self, final: bool) -> str:
         t = self._t
-        t._ensure()
+        t._ensure_prefixes()
         text = self._ctx + self._buf
         off = len(self._ctx)
         n = len(text)

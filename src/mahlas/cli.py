@@ -140,7 +140,9 @@ def serve(
         from mahlas.engine import build_pipeline
 
         pipeline = build_pipeline(Path.cwd(), cfg)
-        typer.echo(f"  {len(pipeline.t.terms)} sensitive terms loaded from .mahlas/terms.yaml")
+        t = pipeline.t
+        mode = "strict: unknown words are pseudonymized" if t.strict else "balanced"
+        typer.echo(f"  {len(t.terms)} sensitive terms (scan + terms.yaml), policy {mode}")
 
     recorder = Recorder(record) if record else None
     application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder)

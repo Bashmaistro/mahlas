@@ -94,7 +94,7 @@ class TermsFile(BaseModel):
 
     def apply(self, t: Transformer) -> None:
         for s in self.safe:
-            t.add_safe(s)
+            t.add_safe(s, override=True)
         for term in sorted(self.expanded(), key=lambda x: x.term):
             t.add_term(term.term, term.category, term.match, source="user")
         t.extra_secret_patterns = [re.compile(p.regex) for p in self.patterns]

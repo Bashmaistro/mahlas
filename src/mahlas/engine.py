@@ -7,6 +7,7 @@ from pathlib import Path
 from mahlas.audit.log import AuditLog
 from mahlas.config import Config
 from mahlas.core.transform import Transformer
+from mahlas.discovery.vocabulary import get_vocabulary
 from mahlas.proxy.anthropic.pipeline import AnthropicPipeline
 from mahlas.vault.store import Vault
 from mahlas.vault.termsfile import TermsFile
@@ -29,12 +30,22 @@ def build_transformer(root: Path, cfg: Config) -> tuple[Transformer, Vault]:
     d = state_dir(root)
     vault = Vault(d / "vault.db")
     vault.start_session()
+    strict = cfg.policy.mode == "strict"
+    vocab = get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf)
     t = Transformer(
         vault.project_key,
         substring_min_len=cfg.policy.substring_min_len,
         min_term_len=cfg.policy.min_term_len,
+        strict=strict,
+        is_safe_word=vocab.is_safe,
     )
     vault.load_into(t)
+    # Scan decisions first; terms.yaml (the user) is applied last and wins.
+    for norm, surface, decision, category, _source, _count in vault.terms():
+        if decision == "sensitive" and len(norm) >= t.min_term_len:
+            t.add_term(surface, category, source="scan")
+        elif decision == "safe":
+            t.add_safe(surface)
     TermsFile.load(d / "terms.yaml").apply(t)
     vault.flush(t)
     return t, vault
