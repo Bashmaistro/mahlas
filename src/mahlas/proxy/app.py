@@ -29,13 +29,20 @@ TRANSFORM_ROUTES = {
     "/v1/messages/count_tokens": "count_tokens",
     "/v1/chat/completions": "openai_chat",
     "/chat/completions": "openai_chat",
+    "/v1/responses": "openai_responses",
+    "/responses": "openai_responses",
 }
-OPENAI_ROUTES = frozenset({"openai_chat"})
+OPENAI_ROUTES = frozenset(
+    {"openai_chat", "openai_responses", "openai_response_get", "openai_response_items"}
+)
 
 
 _BATCH = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+$")
 _BATCH_RESULTS = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+/results$")
 _BATCH_CANCEL = re.compile(r"^/v1/messages/batches/[A-Za-z0-9_-]+/cancel$")
+_RESP = re.compile(r"^(?:/v1)?/responses/[A-Za-z0-9_-]+$")
+_RESP_ITEMS = re.compile(r"^(?:/v1)?/responses/[A-Za-z0-9_-]+/input_items$")
+_RESP_CANCEL = re.compile(r"^(?:/v1)?/responses/[A-Za-z0-9_-]+/cancel$")
 
 
 def classify(method: str, path: str) -> str:
@@ -46,6 +53,14 @@ def classify(method: str, path: str) -> str:
         return "transform:batch_create"
     if method == "GET" and _BATCH_RESULTS.match(path):
         return "transform:batch_results"
+    if method == "GET" and _RESP_ITEMS.match(path):
+        return "transform:openai_response_items"
+    if method == "GET" and _RESP.match(path):
+        return "transform:openai_response_get"
+    if (method == "POST" and _RESP_CANCEL.match(path)) or (
+        method == "DELETE" and _RESP.match(path)
+    ):
+        return "passthrough"
     if method == "GET" and (path == "/v1/models" or path.startswith("/v1/models/")):
         return "passthrough"
     if method == "GET" and (path == "/v1/messages/batches" or _BATCH.match(path)):
@@ -57,12 +72,14 @@ def classify(method: str, path: str) -> str:
     return "unknown"
 
 
-def family(kind: str, headers: Any) -> str:
+def family(kind: str, headers: Any, path: str = "") -> str:
     """``anthropic`` or ``openai``: which upstream a request goes to. ``/v1/models``
     exists in both APIs: a Bearer token without ``anthropic-version`` or ``x-api-key``
     is an OpenAI client; anything else goes to Anthropic, as before."""
     if kind.startswith("transform:"):
         return "openai" if kind.split(":", 1)[1] in OPENAI_ROUTES else "anthropic"
+    if path.startswith(("/v1/responses", "/responses")):
+        return "openai"
     openai_like = (
         "authorization" in headers
         and "anthropic-version" not in headers
@@ -159,7 +176,7 @@ def create_app(
         if ex:
             ex.egress_body = ctx.egress
 
-        fam = family(kind, request.headers)
+        fam = family(kind, request.headers, path)
         cl = get_client(fam)
         upstream_req = cl.build_request(
             request.method,

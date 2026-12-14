@@ -18,7 +18,9 @@ from mahlas.proxy.anthropic import walk as anthropic_walk
 from mahlas.proxy.anthropic.stream import SSEReverser
 from mahlas.proxy.anthropic.walk import MediaBlocked, RequestWalker, reverse_message
 from mahlas.proxy.errors import ProxyError
+from mahlas.proxy.openai import responses
 from mahlas.proxy.openai import walk as openai_walk
+from mahlas.proxy.openai.responses_stream import ResponsesSSEReverser
 from mahlas.proxy.openai.stream import ChatSSEReverser
 from mahlas.proxy.pipeline import RequestContext, StreamReverser
 from mahlas.vault.store import Vault
@@ -120,6 +122,24 @@ class OpenAIChatAdapter(_JSONBody):
         return ChatSSEReverser(t)
 
 
+class OpenAIResponsesAdapter(_JSONBody):
+    def walk(self, data: dict[str, Any], fn: Fn, media_policy: str) -> tuple[dict[str, Any], int]:
+        w = responses.ResponsesRequestWalker(fn, media_policy)
+        return w.walk(data), w.media_seen
+
+    def inject_note(self, body: dict[str, Any]) -> dict[str, Any]:
+        return responses.inject_note(body, INJECT_NOTE)
+
+    def egress_strings(self, body: Any) -> Iterator[str]:
+        return responses.egress_strings(body)
+
+    def reverse(self, data: Any, fn: Fn) -> Any:
+        return responses.reverse_body(data, fn)
+
+    def stream_reverser(self, t: Transformer) -> StreamReverser:
+        return ResponsesSSEReverser(t)
+
+
 class BatchCreateAdapter(_JSONBody):
     """``POST /v1/messages/batches``: every request's ``params`` is a Messages body."""
 
@@ -199,9 +219,12 @@ ADAPTERS: dict[str, Adapter] = {
     "openai_chat": OpenAIChatAdapter(),
     "batch_create": BatchCreateAdapter(),
     "batch_results": BatchResultsAdapter(),
+    "openai_responses": OpenAIResponsesAdapter(),
+    "openai_response_get": OpenAIResponsesAdapter(),
+    "openai_response_items": OpenAIResponsesAdapter(),
 }
 # Routes whose request has no body: nothing to transform, only the response.
-RESPONSE_ONLY = frozenset({"batch_results"})
+RESPONSE_ONLY = frozenset({"batch_results", "openai_response_get", "openai_response_items"})
 
 
 class _Context:
