@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 if TYPE_CHECKING:
-    from mahlas.config import Config
+    from starlette.applications import Starlette
+
+    from mahlas.config import Config, ProxyConfig
     from mahlas.discovery.llm_pass import LLMPassReport
     from mahlas.llm.backend import LLMBackend
     from mahlas.llm.evaluate import EvalReport
@@ -326,6 +328,105 @@ def eval_cmd(
         typer.echo(f"row appended to {results}")
 
 
+def build_app(root: Path, cfg: Config, proxy_cfg: ProxyConfig, *, record: Path | None = None,
+              passthrough: bool = False) -> tuple[Starlette, list[str]]:  # fmt: skip
+    """The proxy app for ``root``, plus human-readable notes about how it is set up."""
+    from mahlas.proxy.app import create_app
+    from mahlas.proxy.recorder import Recorder
+
+    notes: list[str] = []
+    pipeline = None
+    if not passthrough:
+        from mahlas.engine import build_pipeline
+
+        pipeline = build_pipeline(root, cfg)
+        t = pipeline.t
+        mode = "strict: unknown words are pseudonymized" if t.strict else "balanced"
+        notes.append(f"{len(t.terms)} sensitive terms (scan + terms.yaml), policy {mode}")
+    recorder = Recorder(record) if record else None
+    if record:
+        notes.append(f"recording raw traffic to {record}/ (synthetic repos only!)")
+    background = []
+    if pipeline is not None and pipeline.worker is not None:
+        background.append(pipeline.worker.run)
+        notes.append(f"background classifier: {pipeline.worker.model_key} (local only)")
+    application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder, background=background)
+    return application, notes
+
+
+@app.command(
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def claude(
+    ctx: typer.Context,
+    claude_bin: Annotated[
+        str | None, typer.Option("--claude-bin", help="claude executable (default: on PATH).")
+    ] = None,
+    scan_first: Annotated[
+        bool | None,
+        typer.Option(
+            "--mahlas-scan/--mahlas-no-scan",
+            help="Run `mahlas scan --changed` first when the scan is stale (default: ask).",
+        ),
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option("--mahlas-config", help="Path to mahlas.toml.")
+    ] = None,
+) -> None:
+    """Run Claude Code through mahlas. Other arguments go to `claude` unchanged."""
+    import sys
+
+    from mahlas.config import Config
+    from mahlas.engine import state_dir
+    from mahlas.proxy.server import ProxyServer
+    from mahlas.vault.store import Vault
+    from mahlas.wrapper import find_claude, project_root, run_child, scan_age, scan_staleness
+
+    root = project_root(Path.cwd())
+    cfg = Config.load(config or root / "mahlas.toml")
+    exe = find_claude(claude_bin)
+    if exe is None:
+        typer.secho("error: `claude` not found on PATH (or set --claude-bin)", fg="red", err=True)
+        raise typer.Exit(127)
+
+    vault = Vault(state_dir(root) / "vault.db")
+    stale = scan_staleness(root, vault)
+    age = scan_age(vault)
+    vault.close()
+    if stale.stale:
+        what = "never scanned" if stale.never_scanned else f"{stale.changed_files} file(s) changed"
+        msg = f"mahlas: scan is stale ({what}; last scan {age})."
+        do_scan = scan_first
+        if do_scan is None and sys.stdin.isatty():
+            do_scan = typer.confirm(msg + " Scan now?", default=True, err=True)
+        elif do_scan is None:
+            typer.secho(msg + " Run `mahlas scan`.", fg="yellow", err=True)
+        if do_scan:
+            from mahlas.discovery.scanner import Scanner
+            from mahlas.discovery.vocabulary import get_vocabulary
+            from mahlas.vault.termsfile import TermsFile
+
+            v = Vault(state_dir(root) / "vault.db")
+            Scanner(
+                root, v, get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf),
+                min_term_len=cfg.policy.min_term_len, exclude=cfg.scan.exclude,
+                user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
+                review_below_zipf=cfg.llm.review_below_zipf,
+            ).run(changed_only=not stale.never_scanned)  # fmt: skip
+            v.close()
+
+    proxy_cfg = cfg.proxy.model_copy(update={"host": "127.0.0.1"})
+    application, notes = build_app(root, cfg, proxy_cfg)
+    with ProxyServer(application) as server:
+        typer.secho(f"mahlas: {server.url} -> {proxy_cfg.upstream}", fg="green", err=True)
+        for note in notes:
+            typer.secho(f"  {note}", err=True)
+        from mahlas.wrapper import child_env
+
+        code = run_child([exe, *ctx.args], child_env(server.url))
+    raise typer.Exit(code)
+
+
 @app.command()
 def serve(
     host: Annotated[
@@ -351,8 +452,6 @@ def serve(
     import uvicorn
 
     from mahlas.config import Config
-    from mahlas.proxy.app import create_app
-    from mahlas.proxy.recorder import Recorder
 
     cfg = Config.load(config)
     proxy_cfg = cfg.proxy.model_copy(
@@ -361,25 +460,12 @@ def serve(
     bind_port = port or proxy_cfg.port or DEFAULT_SERVE_PORT
     if proxy_cfg.host not in {"127.0.0.1", "::1", "localhost"}:
         typer.secho(f"warning: binding to non-loopback address {proxy_cfg.host}", fg="yellow")
-
-    pipeline = None
-    if not passthrough:
-        from mahlas.engine import build_pipeline
-
-        pipeline = build_pipeline(Path.cwd(), cfg)
-        t = pipeline.t
-        mode = "strict: unknown words are pseudonymized" if t.strict else "balanced"
-        typer.echo(f"  {len(t.terms)} sensitive terms (scan + terms.yaml), policy {mode}")
-
-    recorder = Recorder(record) if record else None
-    background = []
-    if pipeline is not None and pipeline.worker is not None:
-        background.append(pipeline.worker.run)
-        typer.echo(f"  background classifier: {pipeline.worker.model_key} (local only)")
-    application = create_app(proxy_cfg, pipeline=pipeline, recorder=recorder, background=background)
+    application, notes = build_app(
+        Path.cwd(), cfg, proxy_cfg, record=record, passthrough=passthrough
+    )
     mode = "passthrough" if passthrough else "pseudonymizing"
     typer.echo(f"mahlas ({mode}) on http://{proxy_cfg.host}:{bind_port} -> {proxy_cfg.upstream}")
     typer.echo(f"  export ANTHROPIC_BASE_URL=http://{proxy_cfg.host}:{bind_port}")
-    if recorder:
-        typer.secho(f"  recording raw traffic to {record}/ (synthetic repos only!)", fg="yellow")
+    for note in notes:
+        typer.echo(f"  {note}")
     uvicorn.run(application, host=proxy_cfg.host, port=bind_port, log_level="warning")

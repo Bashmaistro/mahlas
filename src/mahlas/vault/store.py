@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -81,6 +82,10 @@ CREATE TABLE IF NOT EXISTS llm_verdict (
     at REAL NOT NULL,
     PRIMARY KEY (norm, model)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at REAL NOT NULL
@@ -92,7 +97,10 @@ class Vault:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self.db = sqlite3.connect(path)
+        # Built on the main thread, then used by the proxy's event-loop thread
+        # (`mahlas claude`). Access is serialized by the loop; the lock is a backstop.
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.lock = threading.RLock()
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
         row = self.db.execute("SELECT project_key FROM project WHERE id = 1").fetchone()
@@ -132,7 +140,7 @@ class Vault:
         entries, t.journal = t.journal, []
         if not entries:
             return 0
-        with self.db:
+        with self.lock, self.db:
             for e in entries:
                 if e[0] == "variant":
                     _, term, alias, base = e
@@ -153,6 +161,18 @@ class Vault:
         return len(entries)
 
     # ------------------------------------------------------------ scan results
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+
+    def meta(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def last_scan_at(self) -> float | None:
+        v = self.meta("last_scan_at")
+        return None if v is None else float(v)
 
     def scan_hashes(self) -> dict[str, str]:
         return dict(self.db.execute("SELECT path, sha256 FROM scan_file"))

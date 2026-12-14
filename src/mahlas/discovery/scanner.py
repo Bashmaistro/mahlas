@@ -145,6 +145,7 @@ class Scanner:
 
     def run(self, changed_only: bool = False) -> ScanReport:
         t0 = time.monotonic()
+        started_at = time.time()
         report = ScanReport()
         paths, complete = walk(self.root, self.exclude, changed_only)
         report.paths = paths
@@ -187,6 +188,7 @@ class Scanner:
                 for d in report.decisions
             ]
         )
+        self.vault.set_meta("last_scan_at", str(started_at))
         report.seconds = time.monotonic() - t0
         return report
 
