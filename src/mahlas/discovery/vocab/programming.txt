@@ -41,3 +41,5 @@ kubernetes kubectl docker dockerfile helm terraform ansible nginx
 github gitlab bitbucket jira confluence slack
 newtonsoft serilog automapper dapper xunit nunit mstest moq polly mediatr
 mahlas secret
+anthropic entrypoint
+allowlist asof atomically backslash backtick backticks brandkit clickable cmdlet cmdlets codebase codepage cohere costlier costliest cron dataviz deliverable deliverables derivable disambiguate docx dotx durably editable foreach frontmatter genai generativeai gpgsign grep hashtable heatmap heredoc hklm hkcu icacls initialize interject interpolated invocable ipynb jupyter keybindings langchain litigate malformed markdown matplotlib misgenders mistralai ollama openai overage overwriting pentesting potx pptx preempt rebase rebind recharts recurse refactor ripgrep runnable sparkline statusline subagent subagents tabular tooltip unlabel unmark unreviewed unscoped unstated unsummarized untrash untrusted validator worktree xhigh xlsm xlsx xltx

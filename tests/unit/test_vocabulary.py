@@ -13,7 +13,8 @@ def v() -> Vocabulary:
 @pytest.mark.parametrize(
     "word",
     ["loan", "loans", "interest", "calculator", "btn", "ctx", "dto", "kubernetes",
-     "kredi", "kredilerin", "müşteri", "musteri", "müşterilerden", "servisi", "faizi", "hesap"],
+     "anthropic", "claude", "entrypoint", "grep", "markdown", "codebase", "subagents", "matplotlib", "ollama",
+     "worktree", "refactor", "heredoc", "ripgrep", "kredi", "kredilerin", "müşteri", "musteri", "müşterilerden", "servisi", "faizi", "hesap"],
 )  # fmt: skip
 def test_safe_words(v: Vocabulary, word: str) -> None:
     assert v.is_safe(word)
