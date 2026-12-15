@@ -2,6 +2,8 @@
 
 ## Status
 
+Next steps for a new machine or agent: [HANDOFF.md](HANDOFF.md).
+
 | Milestone | Status |
 |---|---|
 | M0 Transparent proxy and recorder | Code done. Day-1 answers (§15) still need a human run, see `claude-code-notes.md`. |
