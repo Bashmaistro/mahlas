@@ -4,7 +4,11 @@ Code for milestones M0–M5 is done; see [PROGRESS.md](PROGRESS.md) for details 
 Everything below needs a **real** environment: a real Claude Code or Codex session, or a machine
 with a local model. Rules from [CLAUDE.md](../CLAUDE.md) still apply.
 
-## 1. Real Claude Code session (open since M1)
+## 1. Real Claude Code session (headless run done 2026-12-16; interactive part open)
+
+Done: edit, Bash, subagent, `/compact` through the proxy, zero leaks, answers in
+[claude-code-notes.md](claude-code-notes.md). Still open: question 3 (other hosts, needs a network
+capture) and 7 (UI), `/resume`, API-key auth. The text below is the original recipe.
 
 The developing agent must **never** point its own session at the proxy. A human runs a separate
 Claude Code process on the synthetic fixture:
@@ -27,7 +31,10 @@ Then fill in [claude-code-notes.md](claude-code-notes.md). Most important: does 
 (subagents, compaction, the small/fast model) go through the base URL, which auth modes work
 (API key, auth token, subscription), and what still goes to other hosts.
 
-## 2. Local model evals (M3 exit criterion)
+## 2. Local model evals (M3 exit criterion): 1 of 2 done
+
+`mimo-v2.6:9b-q4_K_M` is in `model-results.md`. One more model is needed (note: send `think: false`,
+already done in the Ollama backend).
 
 On a machine with Ollama (or a LAN box; private addresses are allowed by the locality guard):
 

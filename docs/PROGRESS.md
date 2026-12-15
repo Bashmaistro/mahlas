@@ -40,8 +40,9 @@ Measured on a copy of this project's own `site-packages` (2,994 files, 39 MB, no
 - [x] Rules-only baseline in `docs/model-results.md`: effective recall 72.7%, **12 leaks**, all
       dictionary words, place names or surnames used as names. 10 of them are rare words the
       model reviews upgrade-only; an oracle model leaves 2 (`Ege`, `Ersoy`: too common, Zipf ≥ 4).
-- [ ] **At least 2 local models evaluated.** The dev machine has no local model (decision
-      2026-12-14). On a machine with Ollama (or a LAN box; private addresses are allowed):
+- [ ] **At least 2 local models evaluated.** 1 of 2 done: `mimo-v2.6:9b-q4_K_M` (2026-12-16, recall 95.5%,
+      readable 100%, 2 leaks = the oracle limit). A second model is still needed (suggested
+      `qwen2.5:7b-instruct`, 4.7 GB). Original note: no local model on the first dev machine (2026-12-14). On a machine with Ollama (or a LAN box; private addresses are allowed):
 
       ```bash
       ollama pull qwen2.5:7b-instruct && ollama pull llama3.1:8b-instruct
@@ -196,3 +197,29 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
   `terms.yaml` would break every request. Needs a decision since it touches the transform rules
   (ARCHITECTURE §5.3).
 - Open: with `media_policy`, the real session sent no images; the `block` recommendation below stands.
+
+### 2026-12-16 (same Windows machine)
+
+- Ollama 0.40.22 installed on `E:\ollama` (models in `E:\ollama\models`; C: has about 11 GB free, so set
+  `OLLAMA_MODELS` before starting the server). Model: `mimo-v2.6:9b-q4_K_M`, 6.6 GB, a **thinking** model.
+- Fixed with tests: Ollama requests now send `think: false` (reasoning ate `num_predict` and truncated
+  the JSON, every batch failed); the T2 free-text token budget went from 80 to 250 per text (a real model
+  lists many entities and the cut JSON could not be repaired, deterministic so retries did not help);
+  landline and spaced international phone numbers (`+90 212 555 01 88`) are now detected (one went out
+  unchanged in a real run). 255 tests.
+- Eval with the fixes: recall 95.5%, readable 100%, precision 100%, 0 failed batches, 2 leaks (`Ege`,
+  `Ersoy`). Row in [model-results.md](model-results.md). The first, broken row (thinking on) was replaced.
+- Claude on raw code vs through mahlas, 31-fact checklist, identical results, nothing sensitive in the
+  egress: [comparison-claude-direct-vs-mahlas.md](comparison-claude-direct-vs-mahlas.md).
+- Mid-session finding to remember: a model's `think` default differs per model; non-thinking models are
+  expected to ignore `think: false`, but this was only run against one model.
+
+### Recommendations for the owner (decisions are yours)
+
+- **`media_policy`: switch the default to `block`.** The tool's promise is "nothing sensitive leaves"; a
+  screenshot of an IDE or a PDF can hold names that no text rule sees, and `warn` lets it through
+  silently. Cost: a pasted image gets a clear error until the user opts in with `media_policy = "warn"`.
+  Real sessions here sent no images, so nothing observed argues against it.
+- **PyPI:** the name `mahlas` is free (404 on 2026-12-16). Publish after: a second model eval, an
+  interactive Claude Code session (day-1 questions 3 and 7), and the billing-header decision above. The
+  wheel already runs with `uvx`.
