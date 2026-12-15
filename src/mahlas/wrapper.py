@@ -70,7 +70,8 @@ def run_child(argv: list[str], env: dict[str, str]) -> int:
     """Run ``argv`` with inherited stdio. Ctrl-C reaches the child through the
     terminal; this process ignores it and forwards SIGTERM/SIGHUP."""
     proc = subprocess.Popen(argv, env=env)
-    forwarded = (signal.SIGTERM, signal.SIGHUP)
+    # SIGHUP does not exist on Windows.
+    forwarded = tuple(getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n))
     old = {s: signal.getsignal(s) for s in (*forwarded, signal.SIGINT)}
 
     def forward(signum: int, _frame: object) -> None:

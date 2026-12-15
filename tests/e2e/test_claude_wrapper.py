@@ -25,9 +25,21 @@ body = json.dumps({{"model": "m", "max_tokens": 5,
 req = urllib.request.Request(out["base_url"] + "/v1/messages", data=body,
                              headers={{"content-type": "application/json", "x-api-key": "k"}})
 out["reply"] = json.loads(urllib.request.urlopen(req).read())["content"][0]["text"]
-open({out!r}, "w").write(json.dumps(out))
+open({out!r}, "w", encoding="utf-8").write(json.dumps(out))
 sys.exit(3)
 """
+
+
+def make_fake_claude(tmp_path: Path, out: Path) -> Path:
+    """A runnable fake `claude`: a shebang script on POSIX, a .cmd launcher on Windows."""
+    script = tmp_path / "fake_claude.py"
+    script.write_text(FAKE_CLAUDE.format(python=sys.executable, out=str(out)), encoding="utf-8")
+    if sys.platform != "win32":
+        script.chmod(0o755)
+        return script
+    launcher = tmp_path / "fake-claude.cmd"
+    launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+    return launcher
 
 
 @pytest.fixture
@@ -52,15 +64,14 @@ def test_wrapper_runs_claude_through_the_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, upstream: tuple[str, list[dict[str, object]]]
 ) -> None:
     url, seen = upstream
-    (tmp_path / "mahlas.toml").write_text(f'[proxy]\nupstream = "{url}"\n')
+    (tmp_path / "mahlas.toml").write_text(f'[proxy]\nupstream = "{url}"\n', encoding="utf-8")
     (tmp_path / ".mahlas").mkdir()
     (tmp_path / ".mahlas" / "terms.yaml").write_text(
-        "sensitive:\n  - {term: Globex, category: org}\n  - {term: Kasırga, category: codename}\n"
+        "sensitive:\n  - {term: Globex, category: org}\n  - {term: Kasırga, category: codename}\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out.json"
-    fake = tmp_path / "fake-claude"
-    fake.write_text(FAKE_CLAUDE.format(python=sys.executable, out=str(out)))
-    fake.chmod(0o755)
+    fake = make_fake_claude(tmp_path, out)
     monkeypatch.chdir(tmp_path)
 
     r = CliRunner().invoke(
