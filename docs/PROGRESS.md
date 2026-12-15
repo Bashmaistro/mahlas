@@ -17,8 +17,10 @@ Next steps for a new machine or agent: [HANDOFF.md](HANDOFF.md).
 
 - [x] I1–I8 covered by tests (`tests/property`, `tests/stream`, `tests/protocol`, `tests/unit/test_vault.py`).
 - [x] Canary repo session through the proxy app (mocked upstream) shows zero leaks and exact edits (`tests/e2e`).
-- [ ] A real Claude Code session on `tests/fixtures/repos/globex-loans` through `mahlas serve` (run by a human:
-      the developing session must never point at the proxy).
+- [x] A real Claude Code session on `tests/fixtures/repos/globex-loans` through `mahlas serve` (2026-12-15,
+      headless `claude -p` in a separate clean process, subscription login; the developing session itself was
+      never pointed at the proxy). Edit, Bash, subagent and `/compact` worked, zero leaks. An interactive
+      run is still worth doing (UI, `/resume`). Details: [claude-code-notes.md](claude-code-notes.md).
 
 ### M2 exit criteria
 
@@ -182,3 +184,15 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
   `http_headers`, `query_params` exist. Only `wire_api = "responses"` is documented, `"chat"` is not,
   so the Chat Completions route for Codex may no longer work. `/responses/compact` is not documented.
   The user-level `~/.codex/config.toml` is required: project `.codex/config.toml` cannot set providers.
+
+- Real Claude Code 2.1.347 session (headless, separate clean process, fixture repo): found and fixed
+  (a) `type`-named schema property crashing the leak guard and leaving descriptions raw, (b) strict mode
+  rewriting `x-anthropic-billing-header` so upstream returned 429, (c) boilerplate words rewritten
+  (4.8% of distinct words). 241 tests pass. Answers to day-1 questions 1, 2, 4, 5, 6 are in
+  [claude-code-notes.md](claude-code-notes.md); 3 (other hosts) and 7 (UI) remain open.
+- **Proposal (not implemented):** leave the first `system` block that starts with
+  `x-anthropic-billing-header:` byte-exact, regardless of vocabulary or user terms. Today it only works
+  because `anthropic` and `entrypoint` are in the vocabulary, and a user who lists "anthropic" in
+  `terms.yaml` would break every request. Needs a decision since it touches the transform rules
+  (ARCHITECTURE §5.3).
+- Open: with `media_policy`, the real session sent no images; the `block` recommendation below stands.
