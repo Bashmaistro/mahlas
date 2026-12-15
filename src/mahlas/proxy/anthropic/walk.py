@@ -50,7 +50,10 @@ def deep_safe(value: JSON, fn: Fn) -> JSON:
     if isinstance(value, list):
         return [deep_safe(v, fn) for v in value]
     if isinstance(value, dict):
-        return {k: (v if k in OPAQUE_KEYS else deep_safe(v, fn)) for k, v in value.items()}
+        return {
+            k: (v if k in OPAQUE_KEYS and not isinstance(v, dict) else deep_safe(v, fn))
+            for k, v in value.items()
+        }
     return value
 
 
@@ -60,7 +63,11 @@ def deep_schema(value: JSON, fn: Fn) -> JSON:
     if isinstance(value, list):
         return [deep_schema(v, fn) for v in value]
     if isinstance(value, dict):
-        return {k: (v if k in SCHEMA_NAME_KEYS else deep_schema(v, fn)) for k, v in value.items()}
+        # A dict under such a key is a property that happens to be named `type`/`format`/...
+        return {
+            k: (v if k in SCHEMA_NAME_KEYS and not isinstance(v, dict) else deep_schema(v, fn))
+            for k, v in value.items()
+        }
     return value
 
 
@@ -114,7 +121,7 @@ class RequestWalker:
         if not isinstance(b, dict):
             return b
         typ = b.get("type")
-        if typ in THINKING:
+        if isinstance(typ, str) and typ in THINKING:
             return b  # I5: byte-identical
         b = dict(b)
         if typ in MEDIA:
@@ -169,7 +176,7 @@ def reverse_block(b: JSON, fn: Fn) -> JSON:
     if not isinstance(b, dict):
         return b
     typ = b.get("type")
-    if typ in THINKING:
+    if isinstance(typ, str) and typ in THINKING:
         return b
     b = dict(b)
     if typ == "text":
@@ -198,7 +205,8 @@ def egress_strings(body: JSON) -> Iterator[str]:
         for v in body:
             yield from egress_strings(v)
     elif isinstance(body, dict):
-        if body.get("type") in THINKING:
+        typ = body.get("type")
+        if isinstance(typ, str) and typ in THINKING:  # a schema `properties.type` is a dict
             return
         for k, v in body.items():
             yield k

@@ -222,3 +222,24 @@ def test_secret_learned_in_a_later_block_is_replaced_in_earlier_ones() -> None:
     }
     _, out = prepare(t, body)  # must not be blocked by the leak guard
     assert "Qz8hunter2xyz" not in json.dumps(out)
+
+
+def test_tool_schema_property_named_type_does_not_crash_the_leak_guard() -> None:
+    """Real Claude Code tools have `properties: {"type": {...}}`: a dict under the key `type`
+    is not a content block and must still be scanned (found in the first real session)."""
+    t = make_transformer()
+    body = request()
+    body["tools"].append(
+        {
+            "name": "Schema",
+            "description": "Describes Globex",
+            "input_schema": {
+                "type": "object",
+                "properties": {"type": {"type": "string", "description": "Kasırga kind"}},
+            },
+        }
+    )
+    _, out = prepare(t, body)
+    blob = json.dumps(out["tools"], ensure_ascii=False)
+    assert "Globex" not in blob and "Kasırga" not in blob
+    assert out["tools"][-1]["input_schema"]["properties"]["type"]["type"] == "string"
