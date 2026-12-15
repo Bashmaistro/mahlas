@@ -17,6 +17,10 @@ _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
 _IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 _PHONE_TR = re.compile(r"(?<![\w+])(?:\+90[ -]?|0)?5\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\w)")
 _PHONE_E164 = re.compile(r"(?<![\w+])\+[1-9]\d{7,14}(?!\w)")
+# International with separators: +90 212 555 01 88, +44 20 7946 0958 (8-15 digits, see below).
+_PHONE_INTL = re.compile(r"(?<![\w+])\+[1-9]\d{0,2}(?:[ -]\d{1,4}){2,5}(?!\w)")
+# Turkish landline with the trunk 0 and separators: 0212 555 01 88.
+_PHONE_TR_LANDLINE = re.compile(r"(?<![\w+])0[2-4]\d{2}[ -]\d{3}[ -]\d{2}[ -]\d{2}(?!\w)")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
 _TCKN = re.compile(r"(?<!\d)[1-9]\d{10}(?!\d)")
 _CARD = re.compile(r"(?<![\d-])[2-6](?:[ -]?\d){12,18}(?![\d-])")
@@ -90,8 +94,11 @@ def detect_pii(text: str) -> list[Detection]:
     for m in _IPV6.finditer(text):
         if _ipv6_ok(m.group()):
             out.append(Detection(m.start(), m.end(), "ipv6"))
-    for rx in (_PHONE_TR, _PHONE_E164):
+    for rx in (_PHONE_TR, _PHONE_E164, _PHONE_TR_LANDLINE):
         for m in rx.finditer(text):
+            out.append(Detection(m.start(), m.end(), "phone"))
+    for m in _PHONE_INTL.finditer(text):
+        if 8 <= len(re.sub(r"\D", "", m.group())) <= 15:
             out.append(Detection(m.start(), m.end(), "phone"))
     for m in _IBAN.finditer(text):
         if iban_valid(m.group()):
@@ -155,7 +162,7 @@ def make_fake(key: bytes, kind: str, value: str, counter: int) -> str:
             keep = 3
         elif value.startswith("+"):
             keep = 1
-        elif value.startswith("05"):
+        elif value.startswith(("05", "02", "03", "04")):
             keep = 2
         else:
             keep = 1
