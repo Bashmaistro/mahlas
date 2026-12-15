@@ -166,3 +166,19 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - Day-1 questions (ARCHITECTURE §15), especially whether subscription (OAuth) auth works through a
   custom base URL, and which other hosts Claude Code contacts.
 - `tools[].name` can grow past the 64-character limit when an alias is longer than the original.
+
+## Session log
+
+### 2026-12-15 (Windows dev machine)
+
+- Baseline on Windows: 226/227 passed, mypy had 1 error. Both were Windows portability bugs, fixed:
+  `signal.SIGHUP` does not exist on Windows (real crash in `mahlas claude`; now guarded), and the
+  wrapper e2e test wrote non-UTF-8 files and used a shebang fake `claude` (now UTF-8 and a `.cmd`
+  launcher on Windows). 227 tests, ruff and `mypy --strict` are green.
+- Environment: no Ollama, LM Studio, Claude Code or Codex installed. GPU 12 GB VRAM, about 15 GB RAM,
+  E: has 320 GB free, C: only about 11 GB (so models must live on E:, `OLLAMA_MODELS`).
+- Codex docs check (from Codex's own config reference, via a summarising fetch, so re-verify against
+  a real install): `[model_providers.<id>]` keys `name`, `base_url`, `env_key`, `wire_api`,
+  `http_headers`, `query_params` exist. Only `wire_api = "responses"` is documented, `"chat"` is not,
+  so the Chat Completions route for Codex may no longer work. `/responses/compact` is not documented.
+  The user-level `~/.codex/config.toml` is required: project `.codex/config.toml` cannot set providers.
