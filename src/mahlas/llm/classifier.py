@@ -125,7 +125,7 @@ class Classifier:
             {"role": "system", "content": _prompt("ner_freetext.md")},
             {"role": "user", "content": json.dumps([t[:1000] for t in texts], ensure_ascii=False)},
         ]
-        parsed = await self._ask(messages, T2Result, 80 * len(texts) + 200)
+        parsed = await self._ask(messages, T2Result, 250 * len(texts) + 400)
         if parsed is None:
             return []
         assert isinstance(parsed, T2Result)

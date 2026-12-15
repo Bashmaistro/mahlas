@@ -31,6 +31,7 @@ class OllamaBackend:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "think": False,  # thinking models would eat num_predict and truncate the JSON
             "format": schema,
             "options": {"temperature": 0, "num_predict": max_tokens},
         }

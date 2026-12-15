@@ -95,3 +95,23 @@ async def test_concurrency_is_bounded() -> None:
     c = Classifier(Slow([]), batch_size=1, concurrency=2)
     await c.classify_terms([TermInput(f"t{i}xx") for i in range(8)])
     assert peak == 2
+
+
+class BudgetSpy(Scripted):
+    def __init__(self) -> None:
+        super().__init__([{"entities": []}])
+        self.budgets: list[int] = []
+
+    async def complete_json(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], *, max_tokens: int
+    ) -> Any:
+        self.budgets.append(max_tokens)
+        return await super().complete_json(messages, schema, max_tokens=max_tokens)
+
+
+async def test_free_text_budget_leaves_room_for_many_entities() -> None:
+    """A real 9B model listed ~30 entities for 8 short texts and the 80-tokens-per-text budget
+    cut the JSON in half (deterministic, so retries could not help)."""
+    spy = BudgetSpy()
+    await Classifier(spy).extract_entities(["a", "b", "c", "d", "e", "f", "g", "h"])
+    assert spy.budgets[0] >= 8 * 200

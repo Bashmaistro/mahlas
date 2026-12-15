@@ -102,3 +102,15 @@ async def test_ollama_native_sends_schema() -> None:
     sent = json.loads(route.calls.last.request.content)
     assert sent["format"] == {"type": "object", "title": "T"}
     assert sent["stream"] is False and sent["options"] == {"temperature": 0, "num_predict": 5}
+
+
+@respx.mock
+async def test_ollama_disables_thinking() -> None:
+    """Thinking models spend the num_predict budget on reasoning and truncate the JSON
+    (found with a real thinking model: every batch failed). Classification needs no thinking."""
+    route = respx.post("http://127.0.0.1:11434/api/chat").mock(
+        return_value=httpx.Response(200, json={"message": {"content": '{"x": 1}'}})
+    )
+    b = OllamaBackend("http://127.0.0.1:11434", "any")
+    await b.complete_json(MSGS, {"type": "object"}, max_tokens=5)
+    assert json.loads(route.calls.last.request.content)["think"] is False
