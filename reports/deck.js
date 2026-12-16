@@ -3,7 +3,7 @@ const B = "E:/mahlas-run/bench/";
 const read = f => fs.readFileSync(B + f, "utf8");
 const R = read("run1/polyglot.jsonl").trim().split("\n").map(JSON.parse);
 const H = Object.values(JSON.parse(read("run1/polyglot_hidden.json")));
-let own = []; try { own = JSON.parse(read("own1/own.json")); } catch (e) {}
+let own = []; try { own = JSON.parse(read("own1/own.json")).filter(r => !/limit/i.test(r.error || "")); } catch (e) {}
 const X = JSON.parse(read("own1/exposure.json")).files;
 const sum = (a, f) => a.reduce((s, x) => s + (f(x) || 0), 0);
 const pct = (a, b) => (100 * a / b).toFixed(1) + "%";
@@ -29,7 +29,7 @@ table(s, [["Dosya", "Gizlenen karakter", "Dokunulan satır", "Hassas geçiş", "
 note(s, `Toplam: karakterlerin ${pct(hid, ch)} kadarı gizlendi; hassas geçişlerin ${pct(sens - leak, sens)} kadarı. Sözlük elle yazılmadı: mahlas scan + yerel model (mimo-v2.6:9b).`);
 s = slide("Kendi benchmark: büyük refactor görevi (gizli 10 test)");
 table(s, [["Kol", "Koşu", "Geçen test", "Süre (sn)", "Gerçek oturumda hassas eşleşme"], ...own.map(r => [r.arm === "direct" ? "Düz Claude" : "mahlas", r.run, `${r.passed}/${r.total}`, r.seconds.toFixed(0), r.arm === "direct" ? "tümü açık" : r.audit_leaks])]);
-note(s, own.length < 6 ? `Planlanan 6 koşunun ${own.length} tanesi tamamlandı.` : "Kurgusal sipariş sistemi, görev kodun çoğunu değiştiriyor. mahlas 3. koşudaki 0/1 (testler yüklenemedi) henüz incelenmedi.");
+note(s, own.length < 6 ? `Planlanan 6 koşunun ${own.length} tanesi geçerli; mahlas 3. koşusu kullanım limitine çarptığı için çıkarıldı.` : "Kurgusal sipariş sistemi, görev kodun çoğunu değiştiriyor. mahlas 3. koşudaki 0/1 (testler yüklenemedi) henüz incelenmedi.");
 s = slide("Bulunan açık ve sonraki adımlar");
 note(s, "Açık: \"Pied Piper\" boşluklu yazılınca gizlenmiyor. Tarama \"piedpiper\" terimini biliyor ama iki ayrı sözcüğü sıradan sayıyor (README, görev metni, pricing.py).\n\nÖneri 1: bitişik terimleri boşluk, tire ve alt çizgili yazımlarıyla da eşleştir (test-önce).\n\nÖneri 2: limit sıfırlanınca başarısız 9 görevi 3'er kez tekrarla, iki çıktıyı Claude'a hakem olarak karşılaştır.\n\nSınırlar: küçük örneklem, tek model, headless mod.", 1.4);
 s.addText("", { x: 0, y: 0, w: .1, h: .1, isTextBox: true });

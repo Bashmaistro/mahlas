@@ -223,3 +223,15 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - **PyPI:** the name `mahlas` is free (404 on 2026-12-16). Publish after: a second model eval, an
   interactive Claude Code session (day-1 questions 3 and 7), and the billing-header decision above. The
   wheel already runs with `uvx`.
+
+### 2026-12-17: first agent benchmarks (preliminary)
+
+- `benchmarks/polyglot.py` (34 Python exercises, one attempt, sonnet): direct 31 solved, mahlas 27.
+  **Not yet attributable to mahlas**: single run, the repeats hit the usage limit, and the arms also
+  differ in client setup (custom base URL, nonessential traffic off; mahlas wrote 46k output tokens
+  against 67k). Next: add a passthrough-proxy arm and repeat at least 3 times.
+- `benchmarks/own.py`: direct 10/10 three times, mahlas 10/10 twice (third run invalid: usage limit).
+  43 of 45 sensitive occurrences hidden.
+- **Open leak:** a brand written with a space ("Pied Piper") goes out when the known term is the joined
+  form (`piedpiper`). Fix first, test-first.
+- Deck: `reports/mahlas-benchmark.pptx`. The judge comparison is not done.
