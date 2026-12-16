@@ -235,3 +235,17 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - **Open leak:** a brand written with a space ("Pied Piper") goes out when the known term is the joined
   form (`piedpiper`). Fix first, test-first.
 - Deck: `reports/mahlas-benchmark.pptx`. The judge comparison is not done.
+
+### 2026-12-17: leak fixed, three-arm benchmark
+
+- Fixed: a term now matches however its words are joined; the billing header block is untouched
+  (ARCHITECTURE §4.4, §5.3). 285 tests.
+- Three arms (direct / `serve --passthrough` with the same client env / mahlas with `scan --llm`), 3
+  repeats on the 9 exercises that failed in any arm of the first run: solved 21 / 9 / 10 of 27, tests
+  passed 608/626, 558/606, 560/606. **The drop comes from the client setup, not from
+  pseudonymization.** Own refactor task: 10/10 in all 9 runs; 45/45 sensitive occurrences hidden and
+  0 in the real sessions' egress.
+- Blind comparison: `reports/judge.md`. Deck: `reports/mahlas-benchmark.pptx`.
+- **Open:** why does a custom base URL with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` solve fewer of
+  these (about 30% less output)? Try passthrough without that variable; if it is the cause, decide
+  whether `mahlas claude` should keep setting it (privacy against quality).

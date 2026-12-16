@@ -20,7 +20,9 @@ from mahlas.config import Config
 from mahlas.engine import build_pipeline
 
 REPO = Path(__file__).resolve().parents[1]
-ARMS = ("direct", "mahlas")
+# "passthrough": the same client setup as through mahlas, but nothing is pseudonymized
+# (`mahlas serve --passthrough` at PASSTHROUGH_URL). It separates the two effects.
+ARMS = tuple(os.environ.get("BENCH_ARMS", "direct,passthrough,mahlas").split(","))
 TOOLS = ["Read", "Edit", "Write", "Grep", "Glob"]
 _TOKEN = re.compile(r"\w+|\W")
 
@@ -48,10 +50,14 @@ def run_claude(arm: str, cwd: Path, prompt: str, model: str, timeout: int = 900)
                "--mahlas-no-scan", *args]
     else:
         cmd = [claude, *args]
+    env = clean_env()
+    if arm == "passthrough":
+        env["ANTHROPIC_BASE_URL"] = os.environ["PASSTHROUGH_URL"]
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     start = time.time()
     try:
         r = subprocess.run(
-            cmd, cwd=cwd, env=clean_env(), input=prompt, capture_output=True, text=True,
+            cmd, cwd=cwd, env=env, input=prompt, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
         )
         d = json.loads(r.stdout[r.stdout.index("{"):])
@@ -68,6 +74,15 @@ def run_claude(arm: str, cwd: Path, prompt: str, model: str, timeout: int = 900)
         "input_tokens": sum(u.get(k) or 0 for k in (
             "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
     }
+
+
+def scan_args() -> list[str]:
+    """``mahlas scan`` with the local model when MAHLAS_BENCH_LLM names one (empty: rules only)."""
+    model = os.environ.get("MAHLAS_BENCH_LLM", "mimo-v2.6:9b-q4_K_M")
+    url = os.environ.get("MAHLAS_BENCH_LLM_URL", "http://127.0.0.1:11434")
+    if not model:
+        return ["scan"]
+    return ["scan", "--llm", "--backend", "ollama", "--model", model, "--base-url", url]
 
 
 def egress_text(root: Path, text: str) -> str:

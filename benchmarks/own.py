@@ -10,7 +10,6 @@ hides comes from its own scan.
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -18,11 +17,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from common import ARMS, REPO, egress_text, hidden_stats, mahlas, run_claude
+from common import ARMS, REPO, egress_text, hidden_stats, mahlas, run_claude, scan_args
 
 HERE = Path(__file__).resolve().parent
 MODEL = "sonnet"
-LLM = os.environ.get("MAHLAS_BENCH_LLM", "mimo-v2.6:9b-q4_K_M")
 API_KEY = "hooli_" + "live_" + "4b1e9d07a3c84f2e9a61"  # built here so no token-shaped text is stored
 # Ground truth: what a company would not want the provider to see (case-insensitive substrings).
 SENSITIVE = [
@@ -42,11 +40,7 @@ def make_project(dst: Path) -> None:
 
 
 def scan(root: Path) -> str:
-    args = ["scan"]
-    if LLM:
-        args += ["--llm", "--backend", "ollama", "--model", LLM,
-                 "--base-url", os.environ.get("MAHLAS_BENCH_LLM_URL", "http://127.0.0.1:11434")]
-    r = mahlas(root, *args)
+    r = mahlas(root, *scan_args())
     return r.stdout + r.stderr
 
 

@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from common import ARMS, REPO, egress_text, hidden_stats, mahlas, run_claude
+from common import ARMS, REPO, egress_text, hidden_stats, mahlas, run_claude, scan_args
 
 MODEL = "sonnet"
 
@@ -58,7 +58,7 @@ def one(ex: Path, arm: str, base: Path) -> dict[str, Any]:
     docs = "\n\n".join(p.read_text(encoding="utf-8") for p in sorted((ex / ".docs").glob("*.md")))
     (work / "README.md").write_text(docs, encoding="utf-8")
     if arm == "mahlas":
-        mahlas(work, "scan")
+        mahlas(work, *scan_args())
     prompt = (f"Implement the exercise described in README.md by editing {', '.join(files)}. "
               "Keep the existing names and signatures. Do not create other files.")
     r = run_claude(arm, work, prompt, MODEL)
