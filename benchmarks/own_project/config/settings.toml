@@ -1,0 +1,10 @@
+[erp]
+url = "https://erp.piedpiper-cafeterias.example/api/orders"
+api_key = "__API_KEY__"
+
+[db]
+dsn = "postgresql://nucleus_app:Vq8!rT2m9zLp@10.44.7.19:5432/hooli_orders"
+
+[support]
+phone = "+90 216 555 04 17"
+iban = "TR330006100519786457841326"
