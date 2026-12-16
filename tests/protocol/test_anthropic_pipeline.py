@@ -243,3 +243,31 @@ def test_tool_schema_property_named_type_does_not_crash_the_leak_guard() -> None
     blob = json.dumps(out["tools"], ensure_ascii=False)
     assert "Globex" not in blob and "Kasırga" not in blob
     assert out["tools"][-1]["input_schema"]["properties"]["type"]["type"] == "string"
+
+
+BILLING = "x-anthropic-billing-header: cc_version=2.1.347.d65; cc_entrypoint=sdk-cli;"
+
+
+def test_billing_header_block_is_left_alone_even_if_a_word_is_a_term() -> None:
+    t = make_transformer()
+    t.add_term("anthropic", "org")
+    body = request()
+    body["system"] = [{"type": "text", "text": BILLING}, {"type": "text", "text": "Anthropic"}]
+    _, out = prepare(t, body)
+    assert out["system"][0]["text"] == BILLING
+    assert "anthropic" not in out["system"][1]["text"].lower()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x-anthropic-billing-header: note=Globex;",
+        BILLING + " Globex",
+        BILLING + "\nGlobex",
+    ],
+)
+def test_billing_exemption_is_narrow(text: str) -> None:
+    body = request()
+    body["system"] = [{"type": "text", "text": text}]
+    _, out = prepare(make_transformer(), body)
+    assert "Globex" not in out["system"][0]["text"]

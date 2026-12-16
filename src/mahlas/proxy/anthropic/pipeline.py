@@ -33,7 +33,8 @@ log = logging.getLogger("mahlas.pipeline")
 INJECT_NOTE = (
     "Note from the user's privacy proxy: some names in this conversation are pseudonyms. "
     "Treat them as the real names; never rename them or comment on them. Values like "
-    f"{PLACEHOLDER_PREFIX}XXXXXX are placeholders for secrets; reproduce them verbatim."
+    f"{PLACEHOLDER_PREFIX}XXXXXX stand for "
+    "real secrets that are in the files; reproduce them verbatim."
 )
 
 

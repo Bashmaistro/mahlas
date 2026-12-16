@@ -6,6 +6,7 @@ Walkers only decide *which* strings are transformed. The transform itself is a
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -13,6 +14,18 @@ Fn = Callable[[str], str]
 JSON = Any
 
 THINKING = frozenset({"thinking", "redacted_thinking"})
+# Claude Code's own attribution line. Upstream rejects a request whose line was altered.
+BILLING_HEADER = re.compile(
+    r"x-anthropic-billing-header:"
+    r"(?: (?:cc_version|cc_entrypoint|cch|cc_workload)=[A-Za-z0-9._-]{1,40};)+"
+)
+
+
+def is_billing_block(b: object) -> bool:
+    if not isinstance(b, dict) or b.get("type") != "text":
+        return False
+    text = b.get("text")
+    return isinstance(text, str) and BILLING_HEADER.fullmatch(text) is not None
 MEDIA = frozenset({"image", "document"})
 # Opaque fields in block types we do not know: never transformed.
 OPAQUE_KEYS = frozenset(
@@ -84,7 +97,12 @@ class RequestWalker:
     def walk(self, body: dict[str, Any]) -> dict[str, Any]:
         out = dict(body)
         if "system" in out:
-            out["system"] = self._content(out["system"])
+            system = out["system"]
+            out["system"] = (
+                [b if is_billing_block(b) else self._block(b) for b in system]
+                if isinstance(system, list)
+                else self._content(system)
+            )
         if isinstance(out.get("messages"), list):
             out["messages"] = [self._message(m) for m in out["messages"]]
         if isinstance(out.get("tools"), list):
@@ -193,6 +211,15 @@ def reverse_block(b: JSON, fn: Fn) -> JSON:
 
 
 def egress_strings(body: JSON) -> Iterator[str]:
+    """What the leak guard checks in an Anthropic payload: everything except the
+    billing line in ``system``, whose content the pattern above pins down."""
+    if isinstance(body, dict) and isinstance(body.get("system"), list):
+        system = [b for b in body["system"] if not is_billing_block(b)]
+        body = {**body, "system": system}
+    yield from _strings(body)
+
+
+def _strings(body: JSON) -> Iterator[str]:
     """Every string (values and keys) the leak guard must check: all of the payload
     except thinking blocks, which come from upstream byte-identical."""
     if isinstance(body, str):
@@ -203,11 +230,11 @@ def egress_strings(body: JSON) -> Iterator[str]:
         yield str(body)
     elif isinstance(body, list):
         for v in body:
-            yield from egress_strings(v)
+            yield from _strings(v)
     elif isinstance(body, dict):
         typ = body.get("type")
         if isinstance(typ, str) and typ in THINKING:  # a schema `properties.type` is a dict
             return
         for k, v in body.items():
             yield k
-            yield from egress_strings(v)
+            yield from _strings(v)

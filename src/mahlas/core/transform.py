@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -35,6 +36,10 @@ CACHE_MIN_CHARS = 64
 PENDING_MAX = 5_000
 CONTEXT_RADIUS = 100
 Segments = list[tuple[str, str | None]]
+JOIN_MIN_CHARS = 8  # a spelling other than the known one: this many letters at least...
+JOIN_MIN_PIECE = 3  # ...in pieces at least this long
+# One separator between two letters. Never a newline or a dot (I1, hostnames, attributes).
+_JOINER = re.compile(r"(?<=[^\W\d_])[ \t_-](?=[^\W\d_])")
 _OPAQUE_RUN = re.compile(
     r"(?=[A-Za-z0-9+/=_-]{24})(?=[A-Za-z+/=_-]*\d)(?=[0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]+"
 )
@@ -106,6 +111,16 @@ def _occurrences(text: str, value: str) -> list[int]:
     return out
 
 
+def squeeze(folded: str) -> tuple[str, list[int]]:
+    """``folded`` without single word separators, and where (in the result) each one was."""
+    removed = [m.start() for m in _JOINER.finditer(folded)]
+    if not removed:
+        return folded, []
+    cuts = [-1, *removed, len(folded)]
+    out = "".join(folded[a + 1 : b] for a, b in zip(cuts, cuts[1:], strict=False))
+    return out, [pos - k for k, pos in enumerate(removed)]
+
+
 def default_mode(norm: str, category: str, substring_min_len: int = 5) -> MatchMode:
     if len(norm) >= substring_min_len and category in SUBSTRING_CATEGORIES:
         return "substring"
@@ -134,6 +149,8 @@ class Transformer:
 
         self.terms: dict[str, TermInfo] = {}
         self.safe: set[str] = set()
+        self._spelling_of: dict[str, str] = {}
+        """Another spelling of a term seen in text -> the term it was found through."""
         self.variants: dict[str, list[Variant]] = {}
         self.by_alias: dict[str, Variant] = {}
         self.aliases = aliasgen.AliasIndex()
@@ -305,7 +322,9 @@ class Transformer:
         """Automata used by forward and the leak guard (sensitive terms, known values)."""
         if self._b_terms != self._v_terms:
             self._terms_auto = Automaton(
-                (n, n) for n, info in self.terms.items() if info.source != UNKNOWN_SOURCE
+                (squeeze(n)[0], n)
+                for n, info in self.terms.items()
+                if info.source != UNKNOWN_SOURCE
             )
             self._b_terms = self._v_terms
         if self._b_known != self._v_known:
@@ -357,7 +376,9 @@ class Transformer:
 
     def _is_matchable(self, norm: str) -> bool:
         info = self.terms.get(norm)
-        return info is not None and info.source != UNKNOWN_SOURCE
+        if info is None:
+            return norm in self._spelling_of
+        return info.source != UNKNOWN_SOURCE
 
     def _looks_like_alias(self, norm: str) -> bool:
         if not norm or norm[0] not in aliasgen.ONSET_FIRST:
@@ -408,12 +429,29 @@ class Transformer:
     # ------------------------------------------------------------ forward
 
     def _term_spans(self, text: str, folded: str) -> Iterable[tuple[int, int, str]]:
-        for s, e, norm in self._terms_auto.iter(folded):
+        """Sensitive terms in ``text``, however their words are joined (§4.4). The
+        yielded name is the spelling found, which may differ from the known term."""
+        squeezed, gaps = squeeze(folded)
+        seen: set[tuple[int, int, str]] = set()
+        for s, e, norm in self._terms_auto.iter(squeezed):
+            start = s + bisect_right(gaps, s)
+            end = e - 1 + bisect_right(gaps, e - 1) + 1
+            spelled = folded[start:end]
+            if spelled != norm:
+                pieces = _JOINER.split(spelled)
+                if sum(map(len, pieces)) < JOIN_MIN_CHARS:
+                    continue
+                if min(map(len, pieces)) < JOIN_MIN_PIECE:
+                    continue
             if self.terms[norm].mode == "boundary" and not (
-                is_boundary(text, s) and is_boundary(text, e)
+                is_boundary(text, start) and is_boundary(text, end)
             ):
                 continue
-            yield s, e, norm
+            if (start, end, spelled) not in seen:
+                seen.add((start, end, spelled))
+                if spelled not in self.terms:
+                    self._spelling_of[spelled] = norm
+                yield start, end, spelled
 
     def forward_spans(self, text: str) -> list[Span]:
         self._ensure()
@@ -450,6 +488,9 @@ class Transformer:
                 self.add_term(surface, "other", "boundary", source=UNKNOWN_SOURCE)
             return self._alias_surface(sp.ref, surface)
         if sp.kind == Kind.TERM:
+            if sp.ref not in self.terms:  # a new spelling: a term of its own, own alias
+                info = self.terms[self._spelling_of[sp.ref]]
+                self.add_term(surface, info.category, info.mode, source=info.source)
             return self._alias_surface(sp.ref, surface)
         if sp.kind == Kind.SECRET:
             return self._placeholder(surface)

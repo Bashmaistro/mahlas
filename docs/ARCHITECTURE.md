@@ -131,6 +131,13 @@ The splitter is used in discovery and for the unknown-term pass. It must be Unic
 
 Reverse matching uses the **same mode** as forward for each term. This keeps the round-trip invariant I3.
 
+**Spelling variants.** A sensitive term is also found when its words are written joined or separated by
+**one** space, tab, `-` or `_` (`piedpiper`, `Pied Piper`, `pied-piper`, `PIED_PIPER`), in either direction
+(the term may be known in any of these forms). Newlines and `.` never join (I1). A spelling that differs
+from the known one must have at least 8 letters and pieces of at least 3, and follows the term's match
+mode. Each spelling becomes a term of its own with its own alias, so aliases contain no separators and
+reverse and stream holdback (I2, I7) are unaffected. The leak guard uses the same matching.
+
 ### 4.5 Alias generation
 
 - Seed = `HMAC-SHA256(project_key, normalized_term)`. Map the seed to a pronounceable pseudo-word made of 2–3 consonant-vowel syllables (`Velmora`, `Tirasko`).
@@ -233,6 +240,7 @@ A passthrough request that carries a body is refused: passthrough routes have no
 | Field | Action |
 |---|---|
 | `system` (string or text blocks) | forward text; keep `cache_control` |
+| `system` block that is exactly Claude Code's `x-anthropic-billing-header: k=v; …` line | **untouched** and not leak-checked: upstream rejects an altered one (429). Only the known keys and short token values qualify |
 | `messages[].content` (string) | forward |
 | block `text` | forward |
 | block `tool_use.input` | deep-walk; forward every string value. Keys stay unchanged |
