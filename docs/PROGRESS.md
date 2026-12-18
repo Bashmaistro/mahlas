@@ -276,3 +276,22 @@ list, and decide whether `mahlas claude` can keep the advisor path while a custo
   guard had); test added.
 - Seen in use: with a rules-only scan generic words (LLM, GPT, KPI, toml) are pseudonymized, the
   over-hiding item from the improvement list is still open.
+
+### 2026-12-18: shadow workspace (ARCHITECTURE §10.5)
+
+- `mahlas.shadow`: a local model picks the files a task needs (`select.py`, before the request
+  path, fails closed), `build_shadow` writes a pseudonymized copy (paths and contents, same
+  Transformer as the proxy) to a neutral folder, `plan_changes`/`apply_changes` turn the edits into
+  line hunks, reverse only the changed lines and write them to the real files after the user
+  approves. Conflicts (real file changed meanwhile, secret placeholder that cannot be restored) are
+  skipped. No git involved. `mahlas ui`: "Gölge alan" checkbox (on by default in mahlas mode).
+- Proxy: in a shadow run tool calls are not reversed (`pipeline.reverse_tools = False`), because the
+  files on disk already carry the aliases; text is still reversed for the reader.
+- Found by running it: (1) a 16-digit folder name looked like a card number and the leak guard
+  correctly blocked the request, so ids are 12 digits and the folder path is checked to survive the
+  transform; (2) a rules-only first scan let "Nucleus" and "Pied Piper" through, so the window's first
+  scan now also asks the local model. After both fixes a real run (model picks `pricing.py`, Claude
+  edits the shadow, the change lands in the real file) sent 0 real names in 4 requests.
+- Limits: commands run in the shadow see aliased names (Bash is off in the window); files Claude
+  would need but the model did not pick are not available (re-run with a clearer task); one shadow
+  per message, no `--resume`. 304 tests.

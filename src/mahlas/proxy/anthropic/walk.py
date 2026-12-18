@@ -26,6 +26,8 @@ def is_billing_block(b: object) -> bool:
         return False
     text = b.get("text")
     return isinstance(text, str) and BILLING_HEADER.fullmatch(text) is not None
+
+
 MEDIA = frozenset({"image", "document"})
 # Opaque fields in block types we do not know: never transformed.
 OPAQUE_KEYS = frozenset(
@@ -176,7 +178,7 @@ class RequestWalker:
         return deep_safe(b, self.fn)  # web search results and future block types
 
 
-def reverse_message(msg: JSON, fn: Fn) -> JSON:
+def reverse_message(msg: JSON, fn: Fn, *, tools: bool = True) -> JSON:
     """Reverse a complete (non-streaming) response body (ARCHITECTURE §5.4)."""
     if not isinstance(msg, dict):
         return msg
@@ -187,10 +189,10 @@ def reverse_message(msg: JSON, fn: Fn) -> JSON:
         return {**msg, "error": err}
     if msg.get("type") != "message" or not isinstance(msg.get("content"), list):
         return msg
-    return {**msg, "content": [reverse_block(b, fn) for b in msg["content"]]}
+    return {**msg, "content": [reverse_block(b, fn, tools=tools) for b in msg["content"]]}
 
 
-def reverse_block(b: JSON, fn: Fn) -> JSON:
+def reverse_block(b: JSON, fn: Fn, *, tools: bool = True) -> JSON:
     if not isinstance(b, dict):
         return b
     typ = b.get("type")
@@ -201,6 +203,8 @@ def reverse_block(b: JSON, fn: Fn) -> JSON:
         if isinstance(b.get("text"), str):
             b["text"] = fn(b["text"])
         return b
+    if typ in ("tool_use", "server_tool_use") and not tools:
+        return b  # shadow workspace: the names already match the files on disk
     if typ in ("tool_use", "server_tool_use"):
         if isinstance(b.get("name"), str):
             b["name"] = fn(b["name"])

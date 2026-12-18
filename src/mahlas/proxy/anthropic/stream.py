@@ -39,6 +39,9 @@ class SSEReverser:
         self.t = t
         self.parser = SSEParser()
         self.blocks: dict[int, _Block] = {}
+        # False in a shadow workspace (§10.5): the files on disk carry the aliases already, so
+        # tool calls must reach the tools as the model wrote them. Text is still reversed.
+        self.reverse_tools = True
 
     def feed(self, chunk: bytes) -> bytes:
         return b"".join(self._event(e) for e in self.parser.feed(chunk))
@@ -79,6 +82,9 @@ class SSEReverser:
             self.blocks[idx] = _Text(r)
             if isinstance(block.get("text"), str) and block["text"]:
                 block["text"] = r.feed(block["text"])
+        elif btype in ("tool_use", "server_tool_use") and not self.reverse_tools:
+            self.blocks[idx] = _Pass()
+            return ev.raw
         elif btype in ("tool_use", "server_tool_use"):
             self.blocks[idx] = _Tool(self.t)
             if isinstance(block.get("name"), str):

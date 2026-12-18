@@ -453,6 +453,36 @@ class LLMBackend(Protocol):
 
 ---
 
+### 10.5 Shadow workspace (`mahlas.shadow`)
+
+Goal: Claude Code sees only the files a task needs, and only in pseudonymized form, even before
+anything reaches the proxy.
+
+1. **Select (local model, before the request path).** A local model reads an index (paths and
+   symbol names, original names, never sent anywhere) and the task text, and returns the files the
+   task needs. It runs once, before Claude Code starts, so D1 (no LLM in the request path) holds.
+   The locality guard of §9.1 applies. If the model fails or returns nothing valid, the task does
+   not start (fail-closed): there is no keyword fallback, and no "send everything".
+2. **Build.** Each chosen file, and its path, is transformed with the same `Transformer` instance
+   the proxy uses (so aliases agree) and written under `.mahlas/shadow/<id>/work/`. The
+   pseudonymized baseline and a manifest (shadow path, real path, hash of the real file) are kept
+   next to it, outside `work/`. A file whose `reverse(forward(x))` differs from `x`, or that is not
+   UTF-8 text, is left out and reported. Claude Code runs with `work/` as its cwd.
+3. **Plan.** After the run, every file in `work/` is compared with its baseline. Because the
+   transform never adds or removes newlines (§4.10), baseline line *i* is real line *i*, so a
+   change is a set of line hunks. Only the **changed lines** are reversed and spliced into the real
+   file. Unchanged lines (including ones with secrets) are never rewritten from placeholders. New
+   files get their path reversed; a missing file is a proposed deletion.
+4. **Apply (explicit).** The plan is shown with real names. Nothing is written until the user
+   applies it. A file whose real content changed since step 2 is a conflict and is skipped (no
+   merge). A result that would write a `MAHLAS_SECRET_` placeholder that is not already in the real
+   file (secret values live only in memory) is also a conflict.
+
+Limits: commands run in `work/` see pseudonymized names, so anything tied to the outside world
+(hosts, env var names) behaves differently; tests that matter are run on the real tree after
+applying. Claude Code can still read outside `work/` by absolute path: the proxy stays on as the
+second layer. No version control is involved.
+
 ## 11. Performance
 
 - Claude Code resends the whole history every turn: payloads of 0.3–1 MB, mostly repeated.

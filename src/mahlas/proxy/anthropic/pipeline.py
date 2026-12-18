@@ -101,6 +101,13 @@ class AnthropicAdapter(_JSONBody):
     def reverse(self, data: Any, fn: Fn) -> Any:
         return reverse_message(data, fn)
 
+    def reverse_raw_text_only(self, body: bytes, fn: Fn) -> bytes:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return body
+        return _dumps(reverse_message(data, fn, tools=False))
+
     def stream_reverser(self, t: Transformer) -> StreamReverser:
         return SSEReverser(t)
 
@@ -235,12 +242,18 @@ class _Context:
         self.egress = egress
 
     def reverse_body(self, body: bytes, status: int) -> bytes:
-        out = self.adapter.reverse_raw(body, self.pipe.t.reverse)
+        if not self.pipe.reverse_tools and isinstance(self.adapter, AnthropicAdapter):
+            out = self.adapter.reverse_raw_text_only(body, self.pipe.t.reverse)
+        else:
+            out = self.adapter.reverse_raw(body, self.pipe.t.reverse)
         self.pipe.flush()
         return out
 
     def stream_reverser(self) -> StreamReverser:
-        return _FlushingStream(self.adapter.stream_reverser(self.pipe.t), self.pipe)
+        inner = self.adapter.stream_reverser(self.pipe.t)
+        if isinstance(inner, SSEReverser):
+            inner.reverse_tools = self.pipe.reverse_tools
+        return _FlushingStream(inner, self.pipe)
 
 
 class _FlushingStream:
@@ -273,6 +286,7 @@ class PseudonymizingPipeline:
         self.media_policy = media_policy
         self.add_note = add_note
         self.worker: Worker | None = None
+        self.reverse_tools = True  # False while Claude works in a shadow workspace (§10.5)
 
     def flush(self) -> None:
         if self.vault is not None:

@@ -97,6 +97,7 @@ class Engine:
         self.servers: dict[str, Any] = {}
         self.pipeline: Any = None
         self.root: Path | None = None
+        self.backend_factory: Any = None  # root -> LLMBackend; None or failing: rules only
 
     def stop(self) -> None:
         for s in self.servers.values():
@@ -133,8 +134,7 @@ class Engine:
         self.servers[mode] = server
         return str(server.url)
 
-    @staticmethod
-    def _scan_if_needed(root: Path, cfg: Any, say: Any) -> None:
+    def _scan_if_needed(self, root: Path, cfg: Any, say: Any) -> None:
         from mahlas.discovery.scanner import Scanner
         from mahlas.discovery.vocabulary import get_vocabulary
         from mahlas.engine import state_dir
@@ -145,15 +145,52 @@ class Engine:
         try:
             if vault.last_scan_at() is not None:
                 return
-            say("Proje ilk kez taranıyor (yalnızca kurallar, yerel model yok)...")
-            Scanner(
+            say("Proje ilk kez taranıyor...")
+            scanner = Scanner(
                 root, vault, get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf),
                 min_term_len=cfg.policy.min_term_len, exclude=cfg.scan.exclude,
                 user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
                 review_below_zipf=cfg.llm.review_below_zipf,
-            ).run(changed_only=False)  # fmt: skip
+            )  # fmt: skip
+            result = scanner.run(changed_only=False)
+            self._refine(scanner, result, cfg, root, say)
         finally:
             vault.close()
+
+    def _refine(self, scanner: Any, result: Any, cfg: Any, root: Path, say: Any) -> None:
+        """The local model reviews the terms the rules could not decide (names that look like
+        ordinary words, such as a codename). Without a model the scan stays rules-only."""
+        import asyncio
+
+        from mahlas.discovery.llm_pass import refine
+        from mahlas.llm.classifier import Classifier
+
+        try:
+            backend = self.backend_factory(root) if self.backend_factory else None
+        except Exception:
+            backend = None
+        if backend is None:
+            say("Yerel model yok: tarama yalnızca kurallarla (isim kaçırabilir).")
+            return
+        say("Yerel model terimleri inceliyor (ilk seferde birkaç dakika sürebilir)...")
+        clf = Classifier(
+            backend, batch_size=cfg.llm.batch_size, concurrency=cfg.llm.concurrency,
+            max_contexts=cfg.llm.max_contexts,
+        )  # fmt: skip
+
+        async def run() -> Any:
+            try:
+                return await refine(
+                    scanner,
+                    result,
+                    clf,
+                    threshold=cfg.llm.confidence_threshold,
+                    doc_paths=result.paths,
+                )
+            finally:
+                await backend.aclose()
+
+        asyncio.run(run())
 
     def what_left(self, root: Path, since: float) -> str:
         """Plain text: what mahlas changed in requests sent since ``since``."""
@@ -197,10 +234,13 @@ class App(tk.Tk):
         self.claude = claude
         self.session_id: str | None = None
         self.engine = Engine()
+        self.engine.backend_factory = self._backend
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.busy = False
         self.mode = tk.StringVar(value="mahlas")
         self.edits = tk.BooleanVar(value=False)
+        self.shadow_on = tk.BooleanVar(value=True)
+        self.pending: tuple[Any, list[Any]] | None = None
         self._build()
         self.mascot.step()
         self.after(60, self._pump)
@@ -228,6 +268,10 @@ class App(tk.Tk):
                 bar, text=label, value=m, variable=self.mode, bg=BG, fg=FG, selectcolor=PANEL,
                 activebackground=BG, activeforeground=FG, command=self._mode_changed,
             ).pack(side="left", padx=4)  # fmt: skip
+        tk.Checkbutton(
+            bar, text="Gölge alan (yalnızca gerekli dosyalar)", variable=self.shadow_on, bg=BG,
+            fg=MUTED, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
+        ).pack(side="left", padx=4)  # fmt: skip
         tk.Checkbutton(
             bar, text="Dosya düzenlemeye izin ver", variable=self.edits, bg=BG, fg=MUTED,
             selectcolor=PANEL, activebackground=BG, activeforeground=FG,
@@ -262,9 +306,15 @@ class App(tk.Tk):
                                   relief="flat", padx=14, pady=10)  # fmt: skip
         self.send_btn.pack(side="left", padx=(8, 0), fill="y")
 
-        tk.Label(right, text="Modele giden", bg=BG, fg=FG, font=("Segoe UI", 11, "bold")).pack(
-            anchor="w"
+        side_head = tk.Frame(right, bg=BG)
+        side_head.pack(fill="x")
+        tk.Label(side_head, text="Modele giden", bg=BG, fg=FG, font=("Segoe UI", 11, "bold")).pack(
+            side="left"
         )
+        self.apply_btn = tk.Button(side_head, text="Değişiklikleri uygula", command=self._apply,
+                                   bg=ACCENT, fg="white", relief="flat", padx=8)  # fmt: skip
+        self.drop_btn = tk.Button(side_head, text="At", command=self._drop, bg=PANEL, fg=FG,
+                                  relief="flat", padx=8)  # fmt: skip
         self.side = tk.Text(right, bg=PANEL, fg=FG, font=(MONO[0], 10), wrap="word", bd=0,
                             padx=10, pady=8, state="disabled")  # fmt: skip
         self.side.pack(fill="both", expand=True, pady=(4, 0))
@@ -338,6 +388,7 @@ class App(tk.Tk):
                 return
             self.claude = path
         self.input.delete("1.0", "end")
+        self._hide_plan_buttons()
         self._say(f"› {prompt}\n", "user")
         self.busy = True
         self.mascot.busy = True
@@ -347,15 +398,78 @@ class App(tk.Tk):
             daemon=True,
         ).start()  # fmt: skip
 
+    def _backend(self, root: Path) -> Any:
+        import os
+
+        from mahlas.config import Config
+        from mahlas.llm.backend import make_backend
+
+        c = Config.load(root / "mahlas.toml").llm
+        kind = (
+            c.backend if c.backend != "null" else os.environ.get("MAHLAS_UI_LLM_BACKEND", "ollama")
+        )
+        model = c.model or os.environ.get("MAHLAS_UI_LLM", "")
+        if not model:
+            raise RuntimeError(
+                "Yerel model ayarlı değil: mahlas.toml içinde [llm] backend ve model, "
+                "ya da MAHLAS_UI_LLM / MAHLAS_UI_LLM_URL ortam değişkenleri gerekli."
+            )
+        url = os.environ.get("MAHLAS_UI_LLM_URL") or c.base_url
+        return make_backend(kind, url, model, allow_remote=c.allow_remote, timeout=c.timeout_s)
+
+    def _make_shadow(self, project: Path, prompt: str) -> Any:
+        import asyncio
+
+        from mahlas.config import Config
+        from mahlas.discovery.scanner import walk
+        from mahlas.shadow.select import select_files
+        from mahlas.shadow.workspace import build_shadow
+
+        cfg = Config.load(project / "mahlas.toml")
+        files, _ = walk(project, cfg.scan.exclude, False)
+        files = [f.replace("\\", "/") for f in files]
+        self.events.put(("status", "Yerel model gerekli dosyaları seçiyor..."))
+        backend = self._backend(project)
+
+        async def run() -> Any:
+            try:
+                return await select_files(backend, prompt, project, files)
+            finally:
+                await backend.aclose()
+
+        sel = asyncio.run(run())
+        assert self.engine.pipeline is not None
+        from mahlas.shadow.workspace import neutral_dest
+
+        t = self.engine.pipeline.t
+        sh = build_shadow(project, t, sel.paths, neutral_dest(t))
+        lines = "".join(f"  {p}  ({sel.reasons.get(p, '')})\n" for p in sh.manifest_real())
+        skipped = "".join(f"  atlanan: {p} ({why})\n" for p, why in sh.skipped)
+        self.events.put(
+            ("item", Item("text", f"Gölge alan: {len(sh.manifest)} dosya\n{lines}{skipped}"))
+        )
+        return sh
+
     def _work(self, prompt: str, mode: Mode, project: Path, session: str | None) -> None:
         started = time.time()
+        shadow: Any = None
         try:
             url = self.engine.url(mode, project, lambda m: self.events.put(("status", m)))
+            use_shadow = mode == "mahlas" and self.shadow_on.get()
+            if use_shadow:
+                shadow = self._make_shadow(project, prompt)
             self.events.put(("status", f"Claude çalışıyor ({LABELS[mode]})..."))
+            if self.engine.pipeline is not None:
+                self.engine.pipeline.reverse_tools = not use_shadow
             assert self.claude is not None
             proc = subprocess.Popen(
-                build_command(self.claude, resume=session, allow_edits=self.edits.get()),
-                cwd=project, env=child_env(default_env(), url), stdin=subprocess.PIPE,
+                build_command(
+                    self.claude,
+                    resume=None if use_shadow else session,
+                    allow_edits=self.edits.get() or use_shadow,
+                ),
+                cwd=shadow.work if use_shadow else project,
+                env=child_env(default_env(), url), stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
             )  # fmt: skip
             assert proc.stdin is not None and proc.stdout is not None
@@ -365,13 +479,67 @@ class App(tk.Tk):
                 for item in parse_line(line):
                     self.events.put(("item", item))
             proc.wait()
-            if mode == "mahlas":
+            if shadow is not None:
+                from mahlas.shadow.workspace import plan_changes
+
+                assert self.engine.pipeline is not None
+                changes = plan_changes(shadow, self.engine.pipeline.t)
+                self.events.put(("plan", (shadow, changes)))
+            elif mode == "mahlas":
                 self.events.put(("side", self.engine.what_left(project, started - 1)))
             else:
                 self.events.put(("side", self._mode_help()))
         except Exception as e:  # the window must survive anything
             self.events.put(("item", Item("error", f"{type(e).__name__}: {e}")))
         self.events.put(("done", None))
+
+    def _show_plan(self, shadow: Any, changes: list[Any]) -> None:
+        if not changes:
+            self._set_side("Claude hiçbir dosyayı değiştirmedi.\n")
+            return
+        self.pending = (shadow, changes)
+        out = [f"{len(changes)} dosya değişti (gerçek adlarıyla, yalnızca burada):\n\n"]
+        for c in changes:
+            tag = {
+                "modify": "DEĞİŞTİ",
+                "create": "YENİ",
+                "delete": "SİLİNDİ",
+                "conflict": "ÇAKIŞMA",
+            }[c.kind]
+            out.append(f"[{tag}] {c.real}" + (f"  — {c.reason}" if c.reason else "") + "\n")
+            if c.diff:
+                out.append(c.diff[:3000] + "\n")
+            out.append("\n")
+        self._set_side("".join(out))
+        self.apply_btn.pack(side="right", padx=(4, 0))
+        self.drop_btn.pack(side="right")
+
+    def _hide_plan_buttons(self) -> None:
+        self.pending = None
+        self.apply_btn.pack_forget()
+        self.drop_btn.pack_forget()
+
+    def _apply(self) -> None:
+        if self.pending is None:
+            return
+        from mahlas.shadow.workspace import apply_changes
+
+        shadow, changes = self.pending
+        deletes = [c.real for c in changes if c.kind == "delete"]
+        allow = bool(deletes) and messagebox.askyesno(
+            "mahlas", "Bu dosyalar silinecek:\n" + "\n".join(deletes) + "\n\nSilinsin mi?"
+        )
+        done = apply_changes(self.project, changes, shadow, allow_delete=allow)
+        skipped = [c.real for c in changes if c.real not in done]
+        self._say(f"Uygulandı: {', '.join(done) or 'hiçbiri'}\n", "ok")
+        if skipped:
+            self._say(f"Uygulanmayan: {', '.join(skipped)}\n", "error")
+        self._hide_plan_buttons()
+        self._set_side("Uygulandı. Testleri gerçek klasörde çalıştır.\n")
+
+    def _drop(self) -> None:
+        self._hide_plan_buttons()
+        self._set_side("Değişiklikler atıldı, gerçek dosyalar olduğu gibi.\n")
 
     def _pump(self) -> None:
         try:
@@ -381,6 +549,8 @@ class App(tk.Tk):
                     self.status.configure(text=payload)
                 elif kind == "side":
                     self._set_side(payload)
+                elif kind == "plan":
+                    self._show_plan(*payload)
                 elif kind == "done":
                     self.busy = False
                     self.mascot.busy = False
