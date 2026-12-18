@@ -265,3 +265,14 @@ tool (Opus) in 27/27 sessions; it is absent in both new arms (0 sessions) and in
 the missing advisor is the leading, **unproven** explanation (the plain arm's token counts cannot
 be compared, model usage was not recorded for it). Open: confirm via the request `tools`/`beta`
 list, and decide whether `mahlas claude` can keep the advisor path while a custom base URL is set.
+
+### 2026-12-18: `mahlas ui` (desktop window)
+
+- `mahlas ui [PROJECT]` opens a tkinter window (Windows, macOS, Linux; no new dependency). Each
+  message runs a separate `claude -p` child (never the session you work in) in one of three modes:
+  plain Claude, passthrough proxy, mahlas. The right panel lists what mahlas changed in the requests
+  of the last message (`audit.inspect`). Read-only tools by default; a checkbox allows edits.
+- Fixed on the way: `mahlas inspect` crashed on a schema property named `type` (same bug as the leak
+  guard had); test added.
+- Seen in use: with a rules-only scan generic words (LLM, GPT, KPI, toml) are pseudonymized, the
+  over-hiding item from the improvement list is still open.

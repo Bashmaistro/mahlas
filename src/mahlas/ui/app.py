@@ -1,0 +1,413 @@
+"""The desktop window (tkinter, ships with Python on Windows, macOS and Linux).
+
+Left: a chat that looks like a terminal. Right: what mahlas changed before the text left the
+machine. Each message runs a separate ``claude -p`` child, so this never points the session
+you are working in at the proxy.
+"""
+
+from __future__ import annotations
+
+import queue
+import subprocess
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox
+from typing import Any
+
+from mahlas.ui.session import (
+    Item,
+    Mode,
+    build_command,
+    child_env,
+    default_env,
+    parse_line,
+)
+
+BG, PANEL, FG, MUTED = "#1b1b1a", "#222221", "#e8e6e0", "#8d8c86"
+ACCENT, WARN, OK = "#0f9d8a", "#d9774f", "#5fbf8f"
+MONO = ("Consolas", 11) if tk.TkVersion else ("Courier", 11)
+LABELS: dict[Mode, str] = {
+    "direct": "Düz Claude",
+    "passthrough": "Proxy (değişiklik yok)",
+    "mahlas": "mahlas",
+}
+
+# A 13x9 pixel character with a mask (a "mahlas" is a pen name). b body, m mask, e eye, p pupil.
+SPRITE = [
+    "..bbbbbbbbb..",
+    ".bbbbbbbbbbb.",
+    "bbbbbbbbbbbbb",
+    "bmmmmmmmmmmmb",
+    "bmmeemmmeemmb",
+    "bmmmmmmmmmmmb",
+    "bbbbbbbbbbbbb",
+    ".bbbbbbbbbbb.",
+    ".bb.bb.bb.bb.",
+]
+PX = 6
+
+
+class Mascot(tk.Canvas):
+    def __init__(self, master: tk.Misc) -> None:
+        w, h = len(SPRITE[0]) * PX, (len(SPRITE) + 1) * PX
+        super().__init__(master, width=w, height=h, bg=BG, highlightthickness=0)
+        self.busy = False
+        self._tick = 0
+        self._draw()
+
+    def _color(self, ch: str, x: int, y: int, look: int, blink: bool) -> str | None:
+        if ch == ".":
+            return None
+        if ch == "b":
+            return ACCENT
+        if ch == "m":
+            return "#10211f"
+        if blink:  # eyes closed: draw the mask there
+            return "#10211f"
+        left = 3 if look < 0 else 4
+        pupil = left if x < 6 else left + 5
+        return "#0b0b0b" if x == pupil else "#ffffff"
+
+    def _draw(self) -> None:
+        self.delete("all")
+        t = self._tick
+        bob = PX // 3 if self.busy and (t // 3) % 2 else 0
+        look = (-1, 0, 1, 0)[(t // 2) % 4] if self.busy else 0
+        blink = (t % 40) in (0, 1) and not self.busy
+        for y, row in enumerate(SPRITE):
+            for x, ch in enumerate(row):
+                col = self._color(ch, x, y, look, blink)
+                if col:
+                    self.create_rectangle(
+                        x * PX, y * PX + bob, (x + 1) * PX, (y + 1) * PX + bob, fill=col, width=0
+                    )
+
+    def step(self) -> None:
+        self._tick += 1
+        self._draw()
+        self.after(150, self.step)
+
+
+class Engine:
+    """Starts the proxies the three modes need, and remembers the last one built."""
+
+    def __init__(self) -> None:
+        self.servers: dict[str, Any] = {}
+        self.pipeline: Any = None
+        self.root: Path | None = None
+
+    def stop(self) -> None:
+        for s in self.servers.values():
+            s.stop()
+        self.servers.clear()
+        self.pipeline = None
+
+    def url(self, mode: Mode, root: Path, say: Any) -> str | None:
+        if mode == "direct":
+            return None
+        if self.root != root:
+            self.stop()
+            self.root = root
+        if mode in self.servers:
+            return str(self.servers[mode].url)
+        from mahlas.config import Config
+        from mahlas.proxy.app import create_app
+        from mahlas.proxy.server import ProxyServer
+
+        cfg = Config.load(root / "mahlas.toml")
+        proxy_cfg = cfg.proxy.model_copy(update={"host": "127.0.0.1"})
+        pipeline = None
+        background: list[Any] = []
+        if mode == "mahlas":
+            from mahlas.engine import build_pipeline
+
+            self._scan_if_needed(root, cfg, say)
+            pipeline = build_pipeline(root, cfg)
+            self.pipeline = pipeline
+            if pipeline.worker is not None:
+                background.append(pipeline.worker.run)
+        server = ProxyServer(create_app(proxy_cfg, pipeline=pipeline, background=background))
+        server.start()
+        self.servers[mode] = server
+        return str(server.url)
+
+    @staticmethod
+    def _scan_if_needed(root: Path, cfg: Any, say: Any) -> None:
+        from mahlas.discovery.scanner import Scanner
+        from mahlas.discovery.vocabulary import get_vocabulary
+        from mahlas.engine import state_dir
+        from mahlas.vault.store import Vault
+        from mahlas.vault.termsfile import TermsFile
+
+        vault = Vault(state_dir(root) / "vault.db")
+        try:
+            if vault.last_scan_at() is not None:
+                return
+            say("Proje ilk kez taranıyor (yalnızca kurallar, yerel model yok)...")
+            Scanner(
+                root, vault, get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf),
+                min_term_len=cfg.policy.min_term_len, exclude=cfg.scan.exclude,
+                user=TermsFile.load(root / ".mahlas" / "terms.yaml"),
+                review_below_zipf=cfg.llm.review_below_zipf,
+            ).run(changed_only=False)  # fmt: skip
+        finally:
+            vault.close()
+
+    def what_left(self, root: Path, since: float) -> str:
+        """Plain text: what mahlas changed in requests sent since ``since``."""
+        if self.pipeline is None:
+            return ""
+        from mahlas.audit.inspect import inspect_payload
+
+        files = [
+            p
+            for p in sorted((root / ".mahlas" / "audit" / "egress").glob("*.json"))
+            if float(p.name.split("_")[0]) >= since
+        ]
+        if not files:
+            return "Bu mesajda modele giden istek kaydı bulunamadı.\n"
+        rep: dict[tuple[str, str, str], int] = {}
+        lines: list[str] = []
+        for p in files:
+            ins = inspect_payload(p, self.pipeline.t)
+            for r in ins.replacements:
+                key = (r.local, r.sent, r.kind)
+                rep[key] = rep.get(key, 0) + r.count
+            lines += [c.sent for c in ins.changes]
+        out = [f"{len(files)} istek, {sum(rep.values())} değişiklik\n\n"]
+        out.append("GERÇEK  →  MODELE GİDEN\n")
+        for (local, sent, kind), n in sorted(rep.items(), key=lambda kv: -kv[1])[:40]:
+            out.append(f"{local}  →  {sent}   [{kind} ×{n}]\n")
+        if lines:
+            out.append("\nGİDEN SATIR ÖRNEKLERİ\n")
+            for s in list(dict.fromkeys(lines))[:8]:
+                out.append(f"  {s.strip()[:140]}\n")
+        return "".join(out)
+
+
+class App(tk.Tk):
+    def __init__(self, root_dir: Path, claude: str | None) -> None:
+        super().__init__()
+        self.title("mahlas")
+        self.geometry("1180x720")
+        self.configure(bg=BG)
+        self.project = root_dir
+        self.claude = claude
+        self.session_id: str | None = None
+        self.engine = Engine()
+        self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.busy = False
+        self.mode = tk.StringVar(value="mahlas")
+        self.edits = tk.BooleanVar(value=False)
+        self._build()
+        self.mascot.step()
+        self.after(60, self._pump)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self._say("Merhaba. Aşağıya bir şey yaz; Claude'a seçili kipte gider.\n", "muted")
+
+    # ------------------------------------------------------------------ layout
+
+    def _build(self) -> None:
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=16, pady=(12, 6))
+        self.mascot = Mascot(head)
+        self.mascot.pack(side="left", padx=(0, 14))
+        titles = tk.Frame(head, bg=BG)
+        titles.pack(side="left")
+        tk.Label(titles, text="mahlas", bg=BG, fg=FG, font=("Segoe UI", 18, "bold")).pack(
+            anchor="w"
+        )
+        self.where = tk.Label(titles, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        self.where.pack(anchor="w")
+        bar = tk.Frame(head, bg=BG)
+        bar.pack(side="right")
+        for m, label in LABELS.items():
+            tk.Radiobutton(
+                bar, text=label, value=m, variable=self.mode, bg=BG, fg=FG, selectcolor=PANEL,
+                activebackground=BG, activeforeground=FG, command=self._mode_changed,
+            ).pack(side="left", padx=4)  # fmt: skip
+        tk.Checkbutton(
+            bar, text="Dosya düzenlemeye izin ver", variable=self.edits, bg=BG, fg=MUTED,
+            selectcolor=PANEL, activebackground=BG, activeforeground=FG,
+        ).pack(side="left", padx=10)  # fmt: skip
+        for text, cmd in (("Klasör…", self._pick), ("Yeni sohbet", self._new_chat)):
+            tk.Button(bar, text=text, command=cmd, bg=PANEL, fg=FG, relief="flat", padx=10).pack(
+                side="left", padx=3
+            )
+
+        body = tk.PanedWindow(self, orient="horizontal", bg=BG, sashwidth=6, bd=0)
+        body.pack(fill="both", expand=True, padx=16, pady=(4, 12))
+        left = tk.Frame(body, bg=BG)
+        right = tk.Frame(body, bg=BG)
+        body.add(left, minsize=480, stretch="always")
+        body.add(right, minsize=300, width=400)
+
+        self.chat = tk.Text(left, bg=PANEL, fg=FG, font=MONO, wrap="word", bd=0, padx=12, pady=10,
+                            state="disabled", insertbackground=FG)  # fmt: skip
+        self.chat.pack(fill="both", expand=True)
+        for tag, color in (("user", ACCENT), ("tool", MUTED), ("muted", MUTED), ("error", WARN),
+                           ("ok", OK), ("assistant", FG)):  # fmt: skip
+            self.chat.tag_configure(tag, foreground=color)
+        self.chat.tag_configure("user", font=(MONO[0], MONO[1], "bold"))
+        entry = tk.Frame(left, bg=BG)
+        entry.pack(fill="x", pady=(8, 0))
+        self.input = tk.Text(entry, height=3, bg=PANEL, fg=FG, font=MONO, bd=0, padx=10, pady=8,
+                             insertbackground=FG, wrap="word")  # fmt: skip
+        self.input.pack(side="left", fill="x", expand=True)
+        self.input.bind("<Return>", self._enter)
+        self.input.focus_set()
+        self.send_btn = tk.Button(entry, text="Gönder", command=self.submit, bg=ACCENT, fg="white",
+                                  relief="flat", padx=14, pady=10)  # fmt: skip
+        self.send_btn.pack(side="left", padx=(8, 0), fill="y")
+
+        tk.Label(right, text="Modele giden", bg=BG, fg=FG, font=("Segoe UI", 11, "bold")).pack(
+            anchor="w"
+        )
+        self.side = tk.Text(right, bg=PANEL, fg=FG, font=(MONO[0], 10), wrap="word", bd=0,
+                            padx=10, pady=8, state="disabled")  # fmt: skip
+        self.side.pack(fill="both", expand=True, pady=(4, 0))
+        self.status = tk.Label(self, text="", bg=BG, fg=MUTED, anchor="w", font=("Segoe UI", 9))
+        self.status.pack(fill="x", padx=16, pady=(0, 8))
+        self._set_side(self._mode_help())
+        self._refresh_header()
+
+    def _mode_help(self) -> str:
+        return {
+            "direct": "Düz Claude: hiçbir şey araya girmez. Karşılaştırma için kullan.",
+            "passthrough": "Proxy açık ama metin değişmez. Kurulumun etkisini ayırmak için.",
+            "mahlas": "Her mesajdan sonra burada mahlas'ın neyi değiştirdiği görünür.",
+        }[self.mode.get()]
+
+    def _refresh_header(self) -> None:
+        self.where.configure(text=str(self.project))
+
+    # ------------------------------------------------------------------ helpers
+
+    def _say(self, text: str, tag: str = "assistant") -> None:
+        self.chat.configure(state="normal")
+        self.chat.insert("end", text, tag)
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    def _set_side(self, text: str) -> None:
+        self.side.configure(state="normal")
+        self.side.delete("1.0", "end")
+        self.side.insert("end", text)
+        self.side.configure(state="disabled")
+
+    def _enter(self, event: tk.Event) -> str | None:
+        if int(event.state) & 0x1:  # Shift+Enter: a new line
+            return None
+        self.submit()
+        return "break"
+
+    def _mode_changed(self) -> None:
+        self._set_side(self._mode_help())
+        self.session_id = None  # another route is a new conversation
+
+    def _new_chat(self) -> None:
+        self.session_id = None
+        self.chat.configure(state="normal")
+        self.chat.delete("1.0", "end")
+        self.chat.configure(state="disabled")
+        self._say("Yeni sohbet.\n", "muted")
+
+    def _pick(self) -> None:
+        d = filedialog.askdirectory(initialdir=str(self.project))
+        if d:
+            self.project = Path(d)
+            self.session_id = None
+            self._refresh_header()
+            self._say(f"Klasör: {d}\n", "muted")
+
+    def _close(self) -> None:
+        self.engine.stop()
+        self.destroy()
+
+    # ------------------------------------------------------------------ one message
+
+    def submit(self) -> None:
+        prompt = self.input.get("1.0", "end").strip()
+        if not prompt or self.busy:
+            return
+        if self.claude is None:
+            path = filedialog.askopenfilename(title="claude programını seç")
+            if not path:
+                return
+            self.claude = path
+        self.input.delete("1.0", "end")
+        self._say(f"› {prompt}\n", "user")
+        self.busy = True
+        self.mascot.busy = True
+        self.send_btn.configure(state="disabled")
+        threading.Thread(
+            target=self._work, args=(prompt, self.mode.get(), self.project, self.session_id),
+            daemon=True,
+        ).start()  # fmt: skip
+
+    def _work(self, prompt: str, mode: Mode, project: Path, session: str | None) -> None:
+        started = time.time()
+        try:
+            url = self.engine.url(mode, project, lambda m: self.events.put(("status", m)))
+            self.events.put(("status", f"Claude çalışıyor ({LABELS[mode]})..."))
+            assert self.claude is not None
+            proc = subprocess.Popen(
+                build_command(self.claude, resume=session, allow_edits=self.edits.get()),
+                cwd=project, env=child_env(default_env(), url), stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            )  # fmt: skip
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            for line in proc.stdout:
+                for item in parse_line(line):
+                    self.events.put(("item", item))
+            proc.wait()
+            if mode == "mahlas":
+                self.events.put(("side", self.engine.what_left(project, started - 1)))
+            else:
+                self.events.put(("side", self._mode_help()))
+        except Exception as e:  # the window must survive anything
+            self.events.put(("item", Item("error", f"{type(e).__name__}: {e}")))
+        self.events.put(("done", None))
+
+    def _pump(self) -> None:
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                if kind == "status":
+                    self.status.configure(text=payload)
+                elif kind == "side":
+                    self._set_side(payload)
+                elif kind == "done":
+                    self.busy = False
+                    self.mascot.busy = False
+                    self.send_btn.configure(state="normal")
+                    self.status.configure(text="")
+                elif kind == "item":
+                    self._show(payload)
+        except queue.Empty:
+            pass
+        self.after(60, self._pump)
+
+    def _show(self, it: Item) -> None:
+        if it.kind == "init":
+            self.session_id = it.session_id or self.session_id
+        elif it.kind == "text":
+            self._say(it.text + "\n", "assistant")
+        elif it.kind == "tool":
+            self._say(f"● {it.text}\n", "tool")
+        elif it.kind == "result":
+            self.session_id = it.session_id or self.session_id
+            self._say(f"({it.cost:.3f} $)\n\n", "muted")
+        elif it.kind == "error":
+            self._say(f"Hata: {it.text}\n\n", "error")
+
+
+def run(project: Path, claude: str | None) -> None:
+    app = App(project, claude)
+    if claude is None:
+        messagebox.showinfo("mahlas", "`claude` PATH'te bulunamadı. İlk mesajda yolunu soracağım.")
+    app.mainloop()

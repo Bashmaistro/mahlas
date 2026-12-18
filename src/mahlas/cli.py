@@ -455,6 +455,23 @@ def claude(
 
 
 @app.command()
+def ui(
+    project: Annotated[
+        Path | None, typer.Argument(help="Project folder (default: the current folder).")
+    ] = None,
+    claude_bin: Annotated[
+        str | None, typer.Option("--claude-bin", help="claude executable (default: on PATH).")
+    ] = None,
+) -> None:
+    """Open a desktop window to try mahlas with Claude Code (direct, passthrough or mahlas)."""
+    from mahlas.ui.app import run
+    from mahlas.wrapper import find_claude, project_root
+
+    root = project_root((project or Path.cwd()).resolve())
+    run(root, find_claude(claude_bin))
+
+
+@app.command()
 def inspect(
     which: Annotated[str, typer.Argument(help="`last`, `list` or a request id.")] = "last",
     diff: Annotated[bool, typer.Option("--diff", help="Show changed lines.")] = False,

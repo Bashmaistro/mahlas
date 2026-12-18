@@ -29,7 +29,8 @@ def strings(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
         for i, v in enumerate(node):
             yield from strings(v, f"{path}[{i}]")
     elif isinstance(node, dict):
-        if node.get("type") in THINKING:
+        typ = node.get("type")
+        if isinstance(typ, str) and typ in THINKING:  # a schema may have a property "type"
             return
         for k, v in node.items():
             yield from strings(v, f"{path}.{k}" if path else k)
