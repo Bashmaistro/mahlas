@@ -33,6 +33,91 @@ class Shadow:
     def manifest_real(self) -> list[str]:
         return [m["real"] for m in self.manifest.values()]
 
+    def _save(self) -> None:
+        (self.dir / "manifest.json").write_text(
+            json.dumps({"manifest": self.manifest, "skipped": self.skipped}), encoding="utf-8"
+        )
+
+    def _write(self, t: Transformer, rel: str, data: bytes) -> str | None:
+        """Write one file's pseudonymized text to work/ and base/; return its shadow path, or
+        None (with a reason in ``skipped``)."""
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            self.skipped.append((rel, "not UTF-8 text"))
+            return None
+        shadow_text = t.forward(text)
+        shadow_rel = "/".join(t.forward(part) for part in rel.split("/"))
+        if (
+            t.reverse(shadow_text) != text
+            or "/".join(t.reverse(x) for x in shadow_rel.split("/")) != rel
+        ):
+            self.skipped.append((rel, "does not round-trip"))
+            return None
+        if shadow_rel in self.manifest and self.manifest[shadow_rel]["real"] != rel:
+            self.skipped.append((rel, "pseudonymized path collides with another file"))
+            return None
+        for d in (self.work, self.base):
+            out = d / shadow_rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(shadow_text.encode("utf-8"))
+        return shadow_rel
+
+    def refresh(self, t: Transformer) -> None:
+        """Files nobody edited in the shadow follow the real file if the user changed it."""
+        for key, meta in list(self.manifest.items()):
+            real = self.root / meta["real"]
+            if not real.is_file():
+                continue
+            data = real.read_bytes()
+            if _sha(data) == meta["sha"]:
+                continue
+            try:
+                untouched = (self.work / key).read_bytes() == (self.base / key).read_bytes()
+            except OSError:
+                continue
+            if untouched and self._write(t, meta["real"], data) == key:
+                meta["sha"] = _sha(data)
+        self._save()
+
+    def add_files(self, t: Transformer, rels: list[str]) -> None:
+        """Add files to the shadow (the ones already in it are left alone)."""
+        self.refresh(t)
+        have = {m["real"] for m in self.manifest.values()}
+        for raw in rels:
+            rel = _safe_rel(raw)
+            if rel is None:
+                self.skipped.append((raw, "path outside the project"))
+                continue
+            if rel in have:
+                continue
+            f = (self.root / rel).resolve()
+            if self.root.resolve() not in f.parents or not f.is_file():
+                self.skipped.append((rel, "not a file in the project"))
+                continue
+            data = f.read_bytes()
+            key = self._write(t, rel, data)
+            if key is not None:
+                self.manifest[key] = {"real": rel, "sha": _sha(data)}
+                have.add(rel)
+        self._save()
+
+    def rebase(self, changes: list[Change], applied: list[str]) -> None:
+        """After ``apply_changes``: the applied edits become the new baseline."""
+        for c in changes:
+            if c.real not in applied:
+                continue
+            if c.kind == "delete":
+                self.manifest.pop(c.shadow, None)
+                (self.base / c.shadow).unlink(missing_ok=True)
+                continue
+            target = self.root / c.real
+            self.manifest[c.shadow] = {"real": c.real, "sha": _sha(target.read_bytes())}
+            dst = self.base / c.shadow
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes((self.work / c.shadow).read_bytes())
+        self._save()
+
     @property
     def work(self) -> Path:
         return self.dir / "work"
@@ -109,42 +194,7 @@ def build_shadow(root: Path, t: Transformer, rels: list[str], dest: Path) -> Sha
         raise RuntimeError("the shadow folder path would be changed by the transform")
     sh.work.mkdir(parents=True)
     sh.base.mkdir(parents=True)
-    taken: set[str] = set()
-    for raw in rels:
-        rel = _safe_rel(raw)
-        if rel is None:
-            sh.skipped.append((raw, "path outside the project"))
-            continue
-        f = (root / rel).resolve()
-        if root.resolve() not in f.parents or not f.is_file():
-            sh.skipped.append((rel, "not a file in the project"))
-            continue
-        data = f.read_bytes()
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            sh.skipped.append((rel, "not UTF-8 text"))
-            continue
-        shadow_text = t.forward(text)
-        shadow_rel = "/".join(t.forward(part) for part in rel.split("/"))
-        if (
-            t.reverse(shadow_text) != text
-            or "/".join(t.reverse(x) for x in shadow_rel.split("/")) != rel
-        ):
-            sh.skipped.append((rel, "does not round-trip"))
-            continue
-        if shadow_rel in taken:
-            sh.skipped.append((rel, "pseudonymized path collides with another file"))
-            continue
-        taken.add(shadow_rel)
-        for d in (sh.work, sh.base):
-            out = d / shadow_rel
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(shadow_text.encode("utf-8"))
-        sh.manifest[shadow_rel] = {"real": rel, "sha": _sha(data)}
-    (sh.dir / "manifest.json").write_text(
-        json.dumps({"manifest": sh.manifest, "skipped": sh.skipped}), encoding="utf-8"
-    )
+    sh.add_files(t, rels)
     return sh
 
 

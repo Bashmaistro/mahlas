@@ -212,3 +212,105 @@ def test_shadow_mode_reverses_text_but_not_tool_calls(t: Transformer) -> None:
         ]
         assert "".join(texts) == "Globex ok"  # text is always readable for the user
         assert (f"{alias}/a.py" in out) is (not reverse_tools)
+
+
+# ------------------------------------------------- one shadow for a whole conversation
+
+
+def _edit(sh: Any, real: str, old: str, new: str) -> None:
+    key = next(k for k, v in sh.manifest.items() if v["real"] == real)
+    f = sh.work / key
+    f.write_text(f.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
+def test_add_files_later_and_never_twice(proj: Path, t: Transformer) -> None:
+    sh = build_shadow(proj, t, ["notes.txt"], proj / ".mahlas" / "shadow")
+    sh.add_files(t, ["pkg/initech_api.py", "notes.txt"])
+    assert sorted(v["real"] for v in sh.manifest.values()) == ["notes.txt", "pkg/initech_api.py"]
+    assert sh.skipped == []
+
+
+def test_untouched_files_follow_the_real_file_but_edited_ones_do_not(
+    proj: Path, t: Transformer
+) -> None:
+    sh = build_shadow(proj, t, ["notes.txt", "pkg/initech_api.py"], proj / ".mahlas" / "shadow")
+    _edit(sh, "pkg/initech_api.py", "run", "go")  # edited in the shadow
+    (proj / "notes.txt").write_bytes(b"new text by the user\n")
+    (proj / "pkg" / "initech_api.py").write_bytes(b"also changed by the user\n")
+    sh.add_files(t, [])  # a new message arrives
+    notes_key = next(k for k, v in sh.manifest.items() if v["real"] == "notes.txt")
+    assert (sh.work / notes_key).read_text(encoding="utf-8") == "new text by the user\n"
+    assert plan_changes(sh, t)[0].kind == "conflict"  # the edited one is still a conflict
+    assert [c.real for c in plan_changes(sh, t)] == ["pkg/initech_api.py"]
+
+
+def test_after_applying_the_next_plan_holds_only_new_edits(proj: Path, t: Transformer) -> None:
+    sh = build_shadow(proj, t, list(REAL), proj / ".mahlas" / "shadow")
+    _edit(sh, "globex_billing.py", "a + b", "a + b + 1")
+    new_name = t.forward("initech_extra") + ".py"
+    (sh.work / new_name).write_text("X = 1\n", encoding="utf-8")
+    gone = next(k for k, v in sh.manifest.items() if v["real"] == "notes.txt")
+    (sh.work / gone).unlink()
+    plan = plan_changes(sh, t)
+    done = apply_changes(proj, plan, sh, allow_delete=True)
+    sh.rebase(plan, done)
+    assert plan_changes(sh, t) == []
+    assert "notes.txt" not in [v["real"] for v in sh.manifest.values()]
+    assert "initech_extra.py" in [v["real"] for v in sh.manifest.values()]
+    _edit(sh, "globex_billing.py", "a + b + 1", "a + b + 2")
+    (c,) = plan_changes(sh, t)
+    assert c.kind == "modify"
+    apply_changes(proj, [c], sh)
+    assert "return a + b + 2" in (proj / "globex_billing.py").read_text(encoding="utf-8")
+
+
+def test_a_skipped_conflict_stays_pending_after_rebase(proj: Path, t: Transformer) -> None:
+    sh = build_shadow(proj, t, ["notes.txt"], proj / ".mahlas" / "shadow")
+    _edit(sh, "notes.txt", "friday", "monday")
+    (proj / "notes.txt").write_bytes(b"user was faster\n")
+    plan = plan_changes(sh, t)
+    sh.rebase(plan, apply_changes(proj, plan, sh))
+    assert [c.kind for c in plan_changes(sh, t)] == ["conflict"]
+
+
+# ------------------------------------------------- the brief
+
+
+def test_first_message_is_sent_as_written_without_asking_the_model() -> None:
+    from mahlas.shadow.brief import write_brief
+
+    m = FakeModel([])
+    assert (
+        asyncio.run(write_brief(m, [], "fix `total` in pricing.py")) == "fix `total` in pricing.py"
+    )
+    assert m.calls == []
+
+
+def test_a_faithful_brief_replaces_the_message_and_history_reaches_the_prompt() -> None:
+    from mahlas.shadow.brief import Turn, write_brief
+
+    m = FakeModel([{"task": "Apply the same 5% discount to nucleus_total in pricing.py."}])
+    turns = [Turn("add a 5% discount function", "Added apply_discount", ["pricing.py"])]
+    out = asyncio.run(write_brief(m, turns, "do the same for nucleus_total, 5%"))
+    assert out == "Apply the same 5% discount to nucleus_total in pricing.py."
+    sent = " ".join(x["content"] for x in m.calls[0])
+    assert "apply_discount" in sent and "pricing.py" in sent and "nucleus_total" in sent
+
+
+def test_a_brief_that_drops_something_is_not_trusted() -> None:
+    from mahlas.shadow.brief import Turn, write_brief
+
+    m = FakeModel([{"task": "Apply the discount to the totals function."}])
+    out = asyncio.run(write_brief(m, [Turn("x", "y")], "use 7 percent in `nucleus_total`"))
+    assert out.startswith("use 7 percent in `nucleus_total`")  # the user's words win
+    assert "Context note" in out
+
+
+def test_model_trouble_falls_back_to_the_users_words() -> None:
+    from mahlas.shadow.brief import Turn, write_brief
+
+    for answer in (RuntimeError("down"), {"task": ""}, {"nope": 1}, {"task": "short"}):
+        got = asyncio.run(
+            write_brief(FakeModel([answer]), [Turn("a", "b")], "do it again, 3 times")
+        )
+        assert got == "do it again, 3 times"

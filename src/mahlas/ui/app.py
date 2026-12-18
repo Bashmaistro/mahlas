@@ -241,6 +241,10 @@ class App(tk.Tk):
         self.edits = tk.BooleanVar(value=False)
         self.shadow_on = tk.BooleanVar(value=True)
         self.pending: tuple[Any, list[Any]] | None = None
+        self.shadow: Any = None  # one shadow per conversation
+        self.turns: list[Any] = []
+        self._answer = ""
+        self._prompt = ""
         self._build()
         self.mascot.step()
         self.after(60, self._pump)
@@ -353,12 +357,18 @@ class App(tk.Tk):
         self.submit()
         return "break"
 
+    def _reset_conversation(self) -> None:
+        self.session_id = None
+        self.shadow = None
+        self.turns = []
+        self._hide_plan_buttons()
+
     def _mode_changed(self) -> None:
         self._set_side(self._mode_help())
-        self.session_id = None  # another route is a new conversation
+        self._reset_conversation()  # another route is a new conversation
 
     def _new_chat(self) -> None:
-        self.session_id = None
+        self._reset_conversation()
         self.chat.configure(state="normal")
         self.chat.delete("1.0", "end")
         self.chat.configure(state="disabled")
@@ -368,7 +378,8 @@ class App(tk.Tk):
         d = filedialog.askdirectory(initialdir=str(self.project))
         if d:
             self.project = Path(d)
-            self.session_id = None
+            self._reset_conversation()
+            self.engine.stop()
             self._refresh_header()
             self._say(f"Klasör: {d}\n", "muted")
 
@@ -390,6 +401,8 @@ class App(tk.Tk):
         self.input.delete("1.0", "end")
         self._hide_plan_buttons()
         self._say(f"› {prompt}\n", "user")
+        self._answer = ""
+        self._prompt = prompt
         self.busy = True
         self.mascot.busy = True
         self.send_btn.configure(state="disabled")
@@ -417,38 +430,58 @@ class App(tk.Tk):
         url = os.environ.get("MAHLAS_UI_LLM_URL") or c.base_url
         return make_backend(kind, url, model, allow_remote=c.allow_remote, timeout=c.timeout_s)
 
-    def _make_shadow(self, project: Path, prompt: str) -> Any:
+    def _prepare(self, project: Path, prompt: str) -> tuple[Any, str]:
+        """Local model, before Claude starts: pick files, keep one shadow for the conversation,
+        and write the task from the conversation so far."""
         import asyncio
 
         from mahlas.config import Config
         from mahlas.discovery.scanner import walk
-        from mahlas.shadow.select import select_files
-        from mahlas.shadow.workspace import build_shadow
+        from mahlas.shadow.brief import write_brief
+        from mahlas.shadow.select import SelectionError, select_files
+        from mahlas.shadow.workspace import build_shadow, neutral_dest
 
         cfg = Config.load(project / "mahlas.toml")
         files, _ = walk(project, cfg.scan.exclude, False)
         files = [f.replace("\\", "/") for f in files]
-        self.events.put(("status", "Yerel model gerekli dosyaları seçiyor..."))
         backend = self._backend(project)
+        assert self.engine.pipeline is not None
+        t = self.engine.pipeline.t
+        recent = " ".join(x.user for x in self.turns[-2:])
+        ask = f"{recent}\n{prompt}".strip()
 
-        async def run() -> Any:
+        async def run() -> tuple[Any, str]:
             try:
-                return await select_files(backend, prompt, project, files)
+                self.events.put(("status", "Yerel model gerekli dosyaları seçiyor..."))
+                try:
+                    sel = await select_files(backend, ask, project, files)
+                except SelectionError:
+                    if self.shadow is None:
+                        raise
+                    sel = None  # a follow-up may need nothing new
+                if self.shadow is None:
+                    self.shadow = build_shadow(project, t, [], neutral_dest(t))
+                if sel is not None:
+                    self.shadow.add_files(t, sel.paths)
+                self.events.put(("status", "Yerel model görevi yazıyor..."))
+                task = await write_brief(backend, self.turns, prompt)
+                return sel, task
             finally:
                 await backend.aclose()
 
-        sel = asyncio.run(run())
-        assert self.engine.pipeline is not None
-        from mahlas.shadow.workspace import neutral_dest
-
-        t = self.engine.pipeline.t
-        sh = build_shadow(project, t, sel.paths, neutral_dest(t))
-        lines = "".join(f"  {p}  ({sel.reasons.get(p, '')})\n" for p in sh.manifest_real())
-        skipped = "".join(f"  atlanan: {p} ({why})\n" for p, why in sh.skipped)
+        sel, task = asyncio.run(run())
+        sh = self.shadow
+        lines = "".join(
+            f"  {p}  ({sel.reasons[p]})\n" if sel and p in sel.reasons else f"  {p}\n"
+            for p in sh.manifest_real()
+        )
+        skipped = "".join(f"  atlanan: {p} ({why})\n" for p, why in sh.skipped[-5:])
         self.events.put(
             ("item", Item("text", f"Gölge alan: {len(sh.manifest)} dosya\n{lines}{skipped}"))
         )
-        return sh
+        if task != prompt:
+            self.events.put(("item", Item("note", f"Claude'a giden görev: {task}\n")))
+        return sh, task
 
     def _work(self, prompt: str, mode: Mode, project: Path, session: str | None) -> None:
         started = time.time()
@@ -456,8 +489,9 @@ class App(tk.Tk):
         try:
             url = self.engine.url(mode, project, lambda m: self.events.put(("status", m)))
             use_shadow = mode == "mahlas" and self.shadow_on.get()
+            task = prompt
             if use_shadow:
-                shadow = self._make_shadow(project, prompt)
+                shadow, task = self._prepare(project, prompt)
             self.events.put(("status", f"Claude çalışıyor ({LABELS[mode]})..."))
             if self.engine.pipeline is not None:
                 self.engine.pipeline.reverse_tools = not use_shadow
@@ -473,7 +507,7 @@ class App(tk.Tk):
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
             )  # fmt: skip
             assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(prompt)
+            proc.stdin.write(task)
             proc.stdin.close()
             for line in proc.stdout:
                 for item in parse_line(line):
@@ -530,6 +564,9 @@ class App(tk.Tk):
             "mahlas", "Bu dosyalar silinecek:\n" + "\n".join(deletes) + "\n\nSilinsin mi?"
         )
         done = apply_changes(self.project, changes, shadow, allow_delete=allow)
+        shadow.rebase(changes, done)
+        if self.turns:
+            self.turns[-1].applied = list(done)
         skipped = [c.real for c in changes if c.real not in done]
         self._say(f"Uygulandı: {', '.join(done) or 'hiçbiri'}\n", "ok")
         if skipped:
@@ -552,6 +589,10 @@ class App(tk.Tk):
                 elif kind == "plan":
                     self._show_plan(*payload)
                 elif kind == "done":
+                    if self.shadow is not None:
+                        from mahlas.shadow.brief import Turn
+
+                        self.turns.append(Turn(self._prompt, self._answer))
                     self.busy = False
                     self.mascot.busy = False
                     self.send_btn.configure(state="normal")
@@ -569,7 +610,10 @@ class App(tk.Tk):
             self._say(it.text + "\n", "assistant")
         elif it.kind == "tool":
             self._say(f"● {it.text}\n", "tool")
+        elif it.kind == "note":
+            self._say(it.text, "muted")
         elif it.kind == "result":
+            self._answer = it.text
             self.session_id = it.session_id or self.session_id
             self._say(f"({it.cost:.3f} $)\n\n", "muted")
         elif it.kind == "error":

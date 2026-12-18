@@ -478,6 +478,17 @@ anything reaches the proxy.
    merge). A result that would write a `MAHLAS_SECRET_` placeholder that is not already in the real
    file (secret values live only in memory) is also a conflict.
 
+**A conversation keeps one shadow.** Each new message adds the files the local model now picks
+(`add_files`), refreshes files nobody edited in the shadow if the real file changed (`refresh`), and,
+after the user applies changes, moves the baseline to the new state (`rebase`), so the next plan
+only holds new edits. Claude Code itself stays stateless (no `--resume`): the local model carries
+the conversation. Before each message it writes a **brief** from the history and the new message
+(`brief.py`): references resolved, only the needed context, every explicit requirement kept. The
+brief is sent without waiting for approval and is shown in the chat. It must keep every number,
+quoted text and file name of the user's message; if it does not, the user's own words are sent
+with the brief as a context note, never the brief alone. Like selection, it runs before the request
+path, and a model failure falls back to the user's own words (they go through the proxy as usual).
+
 Limits: commands run in `work/` see pseudonymized names, so anything tied to the outside world
 (hosts, env var names) behaves differently; tests that matter are run on the real tree after
 applying. Claude Code can still read outside `work/` by absolute path: the proxy stays on as the

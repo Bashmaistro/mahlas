@@ -295,3 +295,18 @@ list, and decide whether `mahlas claude` can keep the advisor path while a custo
 - Limits: commands run in the shadow see aliased names (Bash is off in the window); files Claude
   would need but the model did not pick are not available (re-run with a clearer task); one shadow
   per message, no `--resume`. 304 tests.
+
+### 2026-12-18: one shadow per conversation, brief written by the local model
+
+- `Shadow.add_files/refresh/rebase`: later messages add the files the model now picks, untouched files
+  follow the real file if the user changed it, and after apply the baseline moves so the next plan
+  holds only new edits. `shadow/brief.py`: the local model writes the task for Claude from the
+  conversation (Claude stays stateless, no `--resume`), sent automatically and shown in the chat.
+  Fidelity guard: every number, quoted text, file name and identifier of the user's message must be in
+  the brief, else the user's words are sent with the brief as a context note. First message and model
+  failure send the user's own words. 20 tests in `tests/unit/test_shadow.py`.
+- Real two-message run (local mimo 9B + Claude): message 2 ("now wire the same discount into
+  nucleus_total") became an explicit task, Claude found the function added in message 1 in the
+  rebased shadow, 0 real names in the sent requests. Claude asked a clarifying question instead of
+  guessing (the task was ambiguous): fine, the next message answers it.
+- Not measured: whether the brief helps or hurts quality (needs the same tasks with it on and off).
