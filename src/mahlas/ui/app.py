@@ -118,6 +118,9 @@ class Engine:
         from mahlas.proxy.server import ProxyServer
 
         cfg = Config.load(root / "mahlas.toml")
+        # Keep every request's pseudonymized payload of this window session, so it can be
+        # reviewed afterwards (`mahlas inspect`, or the export script).
+        cfg = cfg.model_copy(update={"audit": cfg.audit.model_copy(update={"keep_last": 500})})
         proxy_cfg = cfg.proxy.model_copy(update={"host": "127.0.0.1"})
         pipeline = None
         background: list[Any] = []
