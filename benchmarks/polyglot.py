@@ -90,6 +90,8 @@ def main() -> None:
 
     # What mahlas would hide of each task's text (README + stub), measured on the mahlas copy
     # after putting the original stub back.
+    if "mahlas" not in ARMS:
+        return
     hidden = {}
     for ex in exercises:
         work = base / "work" / "mahlas" / ex.name

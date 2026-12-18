@@ -51,8 +51,10 @@ def run_claude(arm: str, cwd: Path, prompt: str, model: str, timeout: int = 900)
     else:
         cmd = [claude, *args]
     env = clean_env()
-    if arm == "passthrough":
+    # The 2x2 that separates the two parts of the client setup: a custom base URL, and the variable.
+    if arm in ("passthrough", "passthrough_noflag"):
         env["ANTHROPIC_BASE_URL"] = os.environ["PASSTHROUGH_URL"]
+    if arm in ("passthrough", "direct_flag"):
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     start = time.time()
     try:
@@ -71,6 +73,7 @@ def run_claude(arm: str, cwd: Path, prompt: str, model: str, timeout: int = 900)
         "turns": d.get("num_turns"),
         "cost": d.get("total_cost_usd"),
         "output_tokens": u.get("output_tokens"),
+        "models": sorted(d.get("modelUsage", {})),
         "input_tokens": sum(u.get(k) or 0 for k in (
             "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
     }

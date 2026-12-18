@@ -249,3 +249,19 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - **Open:** why does a custom base URL with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` solve fewer of
   these (about 30% less output)? Try passthrough without that variable; if it is the cause, decide
   whether `mahlas claude` should keep setting it (privacy against quality).
+
+### 2026-12-18: why the client setup scores lower (2x2)
+
+Same 9 exercises x 3 repeats (27 sessions per cell), sonnet. Solved / tests passed:
+
+| | variable off | variable on (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`) |
+|---|---|---|
+| no proxy | 21 / 608 of 626 | 14 / 569 of 606 |
+| passthrough proxy | 11 / 559 of 606 | 9 / 558 of 606 |
+
+mahlas: 10 / 560 of 606. Pseudonymization costs about one session over passthrough (noise level).
+Either factor alone lowers the score. In the plain direct sessions Claude Code called an `advisor`
+tool (Opus) in 27/27 sessions; it is absent in both new arms (0 sessions) and in the proxy runs, so
+the missing advisor is the leading, **unproven** explanation (the plain arm's token counts cannot
+be compared, model usage was not recorded for it). Open: confirm via the request `tools`/`beta`
+list, and decide whether `mahlas claude` can keep the advisor path while a custom base URL is set.
