@@ -486,6 +486,68 @@ class App(tk.Tk):
             self.events.put(("item", Item("note", f"Claude'a giden görev: {task}\n")))
         return sh, task
 
+    def _run_claude(
+        self, task: str, cwd: Path, url: str | None, session: str | None, *,
+        edits: bool, shell: bool = True,
+    ) -> str | None:  # fmt: skip
+        """One headless run. Returns its session id."""
+        assert self.claude is not None
+        proc = subprocess.Popen(
+            build_command(self.claude, resume=session, allow_edits=edits, shell=shell),
+            cwd=cwd, env=child_env(default_env(), url), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+        )  # fmt: skip
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(task)
+        proc.stdin.close()
+        for line in proc.stdout:
+            for item in parse_line(line):
+                session = item.session_id or session
+                self.events.put(("item", item))
+        proc.wait()
+        return session
+
+    def _run_in_shadow(self, task: str, project: Path, shadow: Any, url: str | None) -> None:
+        """Claude works in the shadow; files it finds missing are added and it goes on."""
+        from mahlas.shadow import needs
+
+        assert self.engine.pipeline is not None
+        t = self.engine.pipeline.t
+        session: str | None = None
+        message = task + needs.NOTE
+        for _ in range(needs.MAX_ROUNDS + 1):
+            session = self._run_claude(message, shadow.work, url, session, edits=True, shell=False)
+            wanted = needs.take(shadow, t)
+            if not wanted:
+                return
+            self.events.put(("status", "Claude eksik dosya istedi, yerel model arıyor..."))
+            added = self._add_needed(project, shadow, t, wanted)
+            names = "".join(f"  + {p}\n" for p in added) or "  (bulunamadı)\n"
+            self.events.put(("item", Item("text", f"\nClaude'un istediği dosyalar:\n{names}")))
+            self.events.put(("status", "Claude devam ediyor..."))
+            message = needs.follow_up(len(added))
+
+    def _add_needed(self, project: Path, shadow: Any, t: Any, wanted: list[str]) -> list[str]:
+        import asyncio
+
+        from mahlas.config import Config
+        from mahlas.discovery.scanner import walk
+        from mahlas.shadow.select import find_needed
+
+        files, _ = walk(project, Config.load(project / "mahlas.toml").scan.exclude, False)
+        have = set(shadow.manifest_real())
+        backend = self._backend(project)
+
+        async def run() -> list[str]:
+            try:
+                names = [f.replace("\\", "/") for f in files]
+                return await find_needed(backend, wanted, project, names, have)
+            finally:
+                await backend.aclose()
+
+        shadow.add_files(t, asyncio.run(run()))
+        return [p for p in shadow.manifest_real() if p not in have]
+
     def _work(self, prompt: str, mode: Mode, project: Path, session: str | None) -> None:
         started = time.time()
         shadow: Any = None
@@ -498,25 +560,10 @@ class App(tk.Tk):
             self.events.put(("status", f"Claude çalışıyor ({LABELS[mode]})..."))
             if self.engine.pipeline is not None:
                 self.engine.pipeline.reverse_tools = not use_shadow
-            assert self.claude is not None
-            proc = subprocess.Popen(
-                build_command(
-                    self.claude,
-                    resume=None if use_shadow else session,
-                    allow_edits=self.edits.get() or use_shadow,
-                    shell=not use_shadow,
-                ),
-                cwd=shadow.work if use_shadow else project,
-                env=child_env(default_env(), url), stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-            )  # fmt: skip
-            assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(task)
-            proc.stdin.close()
-            for line in proc.stdout:
-                for item in parse_line(line):
-                    self.events.put(("item", item))
-            proc.wait()
+            if shadow is None:
+                self._run_claude(prompt, project, url, session, edits=self.edits.get())
+            else:
+                self._run_in_shadow(task, project, shadow, url)
             if shadow is not None:
                 from mahlas.shadow.workspace import plan_changes
 

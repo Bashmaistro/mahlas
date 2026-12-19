@@ -310,3 +310,24 @@ list, and decide whether `mahlas claude` can keep the advisor path while a custo
   rebased shadow, 0 real names in the sent requests. Claude asked a clarifying question instead of
   guessing (the task was ambiguous): fine, the next message answers it.
 - Not measured: whether the brief helps or hurts quality (needs the same tasks with it on and off).
+
+## First run on a real project (2026-12-19)
+
+A private monorepo (687 tracked files, about 55k lines of text), one medium task over 10 files, the same
+prompt with and without mahlas. One run per arm, so this is a case, not a benchmark.
+
+- Scan: inlined base64 made it quadratic, lock files added about 10k junk terms, and Ollama's 4096
+  context rejected most batches. All fixed. The full scan with the 9B model takes about 33 minutes.
+- Selection from an index of all files changed from 8/8 to 0/8 files when only a few characters of
+  the task changed. Now: the model names searches, the project is searched, the model answers yes/no
+  per hit. One-shot recall is still poor, so Claude can ask for missing files (`needs.py`).
+- Result: 22/24 hidden checks with mahlas, 24/24 without. The missing part is one locale file.
+
+Open:
+- **Round trip:** an alias can be part of an ordinary word ("uvert"-like), so `reverse` changes text
+  that was never aliased. The shadow leaves such a file out (fail-closed); Claude then cannot edit it.
+- **Missed name:** a product name made of a rare word and a common one was judged safe by the local
+  model (confidence 0.9) and was sent. Compound names in the project's own code need a review step.
+- **Over-hiding:** public names (React Native) and ordinary words get aliases. Claude wasted edits
+  because its own new text came back changed.
+- 8 free-text batches fail: the output reaches the token limit.

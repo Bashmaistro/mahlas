@@ -158,35 +158,37 @@ class FakeModel:
         pass
 
 
-def test_selection_keeps_only_known_paths_and_asks_the_model_with_original_names(
-    proj: Path,
-) -> None:
-    m = FakeModel([{"files": [{"path": "globex_billing.py", "reason": "total"},
-                              {"path": "does/not/exist.py", "reason": "x"}]}])  # fmt: skip
+def test_selection_searches_then_decides_per_file_with_original_names(proj: Path) -> None:
+    m = FakeModel([{"searches": ["globex total"]}, {"f0": True, "f99": True}])
     sel = asyncio.run(select_files(m, "fix globex_total", proj, list(REAL)))
     assert sel.paths == ["globex_billing.py"]
-    prompt = " ".join(x["content"] for x in m.calls[0])
-    assert "globex_total" in prompt  # symbols of the index are in the local prompt
+    prompt = " ".join(x["content"] for x in m.calls[1])
+    assert "globex_total" in prompt  # symbols of the candidates are in the local prompt
 
 
 def test_selection_fails_closed_without_a_usable_answer(proj: Path) -> None:
-    for answer in ({"files": []}, {"files": [{"path": "nope.py", "reason": ""}]}, {"x": 1},
-                   RuntimeError("down")):  # fmt: skip
+    found = {"searches": ["globex"]}
+    for answers in ([{"searches": []}], [{"searches": ["zzzz"]}], [{"x": 1}], [RuntimeError("down")],
+                    [found, {}], [found, {"f0": "yes"}], [found, RuntimeError("down")]):  # fmt: skip
         with pytest.raises(SelectionError):
-            asyncio.run(select_files(FakeModel([answer]), "task", proj, list(REAL)))
+            asyncio.run(select_files(FakeModel(list(answers)), "task", proj, list(REAL)))
 
 
 def test_selection_is_capped(proj: Path) -> None:
-    m = FakeModel([{"files": [{"path": p, "reason": ""} for p in REAL]},
-                   {f"f{i}": True for i in range(len(REAL))}])  # fmt: skip
-    sel = asyncio.run(select_files(m, "everything", proj, list(REAL), max_files=2))
+    (proj / "a.py").write_text("globex = 1\n", encoding="utf-8")
+    (proj / "b.py").write_text("globex = 2\n", encoding="utf-8")
+    files = [*REAL, "a.py", "b.py"]
+    m = FakeModel([{"searches": ["globex"]}, {f"f{i}": True for i in range(len(files))}])
+    sel = asyncio.run(select_files(m, "everything", proj, files, max_files=2))
     assert len(sel.paths) == 2
 
 
-def test_too_many_candidates_are_narrowed_with_one_answer_per_file(proj: Path) -> None:
-    m = FakeModel([{"files": [{"path": p, "reason": ""} for p in REAL]}, {"f1": True}])
-    sel = asyncio.run(select_files(m, "everything", proj, list(REAL), max_files=2))
-    assert sel.paths == [list(REAL)[1]]
+def test_ranking_prefers_rare_and_path_matches() -> None:
+    from mahlas.shadow.select import rank
+
+    texts = {f"src/x{i}.ts": "screen" for i in range(8)}
+    texts |= {"src/ProfileScreen.ts": "screen", "src/other.ts": "screen profile"}
+    assert rank(["Profile screen"], texts)[:2] == ["src/ProfileScreen.ts", "src/other.ts"]
 
 
 # ------------------------------------------------- proxy: tool calls stay as the model wrote them
@@ -323,9 +325,73 @@ def test_model_trouble_falls_back_to_the_users_words() -> None:
         assert got == "do it again, 3 times"
 
 
-def test_the_model_can_only_name_listed_files() -> None:
-    from mahlas.shadow.select import schema_for
+# ------------------------------------------------- Claude asks for missing files
 
-    files = schema_for(["a.py", "b.py"], 5)["properties"]["files"]
-    assert files["items"]["properties"]["path"]["enum"] == ["a.py", "b.py"]
-    assert files["maxItems"] == 5
+
+def test_needed_files_are_read_with_real_names_and_removed(proj: Path, t: Transformer) -> None:
+    from mahlas.shadow import needs
+
+    sh = build_shadow(proj, t, ["globex_billing.py"], proj / ".mahlas" / "shadow")
+    assert needs.take(sh, t) == []
+    (sh.work / needs.FILE).write_text(t.forward("src/globex_tax.py") + "\n\n", encoding="utf-8")
+    assert needs.take(sh, t) == ["src/globex_tax.py"]
+    assert plan_changes(sh, t) == []  # the request itself is never proposed as a project file
+
+
+def test_find_needed_skips_files_already_there(proj: Path) -> None:
+    from mahlas.shadow.select import find_needed
+
+    m = FakeModel([{"f0": True}])
+    (proj / "globex_tax.py").write_text("globex = 1\n", encoding="utf-8")
+    files = [*REAL, "globex_tax.py"]
+    got = asyncio.run(find_needed(m, ["globex_tax"], proj, files, set(REAL)))
+    assert got == ["globex_tax.py"]
+    assert asyncio.run(find_needed(FakeModel([]), ["zzz"], proj, files, set())) == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["start.env", "deploy/.env.production", "x-firebase-adminsdk-1.json", "certs/push.p8",
+     "android/google-services.json", "ios/GoogleService-Info.plist", "config/secrets.yaml"],
+)  # fmt: skip
+def test_credential_files_are_never_picked(proj: Path, rel: str) -> None:
+    from mahlas.shadow.select import find_needed
+
+    (proj / rel).parent.mkdir(parents=True, exist_ok=True)
+    (proj / rel).write_text("globex", encoding="utf-8")
+    assert asyncio.run(find_needed(FakeModel([]), ["globex"], proj, [rel], set())) == []
+    with pytest.raises(SelectionError):
+        found = {"searches": ["globex"]}
+        asyncio.run(select_files(FakeModel([found]), "globex", proj, [rel]))
+
+
+def test_claude_continues_after_asking_for_files(proj: Path, t: Transformer) -> None:
+    import queue
+    from types import SimpleNamespace
+
+    from mahlas.shadow import needs
+    from mahlas.ui.app import App
+
+    sh = build_shadow(proj, t, [], proj / ".mahlas" / "shadow")
+    runs: list[tuple[str, str | None, bool]] = []
+
+    def run(
+        msg: str, cwd: Path, url: Any, session: str | None, *, edits: bool, shell: bool = True
+    ) -> str:
+        runs.append((msg, session, shell))
+        if len(runs) == 1:
+            (sh.work / needs.FILE).write_text("globex_billing.py", encoding="utf-8")
+        return "s1"
+
+    def add(project: Path, shadow: Any, tr: Any, wanted: list[str]) -> list[str]:
+        shadow.add_files(tr, wanted)
+        return wanted
+
+    ui = SimpleNamespace(
+        engine=SimpleNamespace(pipeline=SimpleNamespace(t=t)), events=queue.Queue(),
+        _run_claude=run, _add_needed=add,
+    )  # fmt: skip
+    App._run_in_shadow(ui, "task", proj, sh, None)  # type: ignore[arg-type]
+    assert [(s, shell) for _, s, shell in runs] == [(None, False), ("s1", False)]
+    assert "globex" not in runs[1][0]  # the follow-up names no file
+    assert sh.manifest_real() == ["globex_billing.py"]

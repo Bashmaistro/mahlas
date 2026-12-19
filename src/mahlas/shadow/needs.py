@@ -1,0 +1,38 @@
+"""Claude Code asks for files that are missing from the shadow (ARCHITECTURE §10.5).
+
+A small local model cannot find every file a task needs in one try. Claude, who does the work,
+notices what is missing: it writes that down, the local model finds the real files, and their
+pseudonymized copies are added before Claude goes on.
+"""
+
+from __future__ import annotations
+
+from mahlas.core.transform import Transformer
+from mahlas.shadow.workspace import Shadow
+
+FILE = "NEEDED_FILES.txt"
+MAX_ROUNDS = 2
+MAX_LINES = 20
+NOTE = (
+    f"\n\n(This folder holds only a part of the project. If the task needs an existing file that "
+    f"is not here, do not guess its content and do not leave that part out: write one line per "
+    f"missing file into {FILE} in this folder (its likely path or the names to search for), and "
+    f"end your turn. The files are then added and you continue.)"
+)
+
+
+def take(sh: Shadow, t: Transformer) -> list[str]:
+    """The request with real names, and removes the file: it is not part of the project."""
+    f = sh.work / FILE
+    if not f.is_file():
+        return []
+    text = f.read_text(encoding="utf-8", errors="ignore")
+    f.unlink()
+    return [t.reverse(x.strip())[:200] for x in text.splitlines() if x.strip()][:MAX_LINES]
+
+
+def follow_up(added: int) -> str:
+    """Sent to Claude after a request. Names no file: the folder shows them."""
+    if added:
+        return f"{added} more files are now in the folder. Finish the task.{NOTE}"
+    return "No such file was found in the project. Finish what you can and say what is missing."

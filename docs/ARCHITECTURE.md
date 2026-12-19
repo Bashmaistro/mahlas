@@ -458,11 +458,18 @@ class LLMBackend(Protocol):
 Goal: Claude Code sees only the files a task needs, and only in pseudonymized form, even before
 anything reaches the proxy.
 
-1. **Select (local model, before the request path).** A local model reads an index (paths and
-   symbol names, original names, never sent anywhere) and the task text, and returns the files the
-   task needs. It runs once, before Claude Code starts, so D1 (no LLM in the request path) holds.
-   The locality guard of §9.1 applies. If the model fails or returns nothing valid, the task does
-   not start (fail-closed): there is no keyword fallback, and no "send everything".
+1. **Select (local model, before the request path).** From the task text a local model says what
+   to search for; the project is searched on this machine; the model then answers yes or no for
+   each of the best 40 hits. Original names are used and never sent anywhere. (Choosing from an
+   index of every file was slower, and its answer changed with a single character of the task.) It
+   runs before Claude Code starts, so D1 (no LLM in the request path) holds. The locality guard of
+   §9.1 applies. If the model fails or returns nothing valid, the task does not start
+   (fail-closed): no "send everything". Files that exist to hold credentials (`.env`, keys,
+   service accounts) are never picked, whoever asks.
+   **Claude can ask for more.** A small model misses files, so Claude is told that the folder is
+   partial and to write what is missing into `NEEDED_FILES.txt`. The request is reversed, the
+   same search and yes/no runs on it, the pseudonymized copies are added, and Claude goes on in
+   the same session (`needs.py`, at most 2 rounds). Added files are shown to the user.
 2. **Build.** Each chosen file, and its path, is transformed with the same `Transformer` instance
    the proxy uses (so aliases agree) and written under `.mahlas/shadow/<id>/work/`. The
    pseudonymized baseline and a manifest (shadow path, real path, hash of the real file) are kept
