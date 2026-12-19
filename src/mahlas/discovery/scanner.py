@@ -152,6 +152,16 @@ class Scanner:
             ]
         return terms, ctx, hints
 
+    def texts(self, paths: Iterable[str]) -> Iterable[tuple[str, str]]:
+        for rel in paths:
+            full = self.root / rel
+            if full.suffix.lower() in BINARY_EXT | {".svg"} or full.name.lower() in LOCK_FILES:
+                continue
+            try:
+                yield rel, full.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+
     def run(self, changed_only: bool = False) -> ScanReport:
         t0 = time.monotonic()
         started_at = time.time()
@@ -224,8 +234,12 @@ class Scanner:
             for seg in ns.replace("\\", ".").split(".")
             if seg.lower() not in NAMESPACE_STOP
         }
+        # `ReactNative` in a manifest of the project is the public package `react-native`.
+        public = {
+            fold(re.sub(r"[^\w]|_", "", v.rsplit("/", 1)[-1])) for k, v in hints if k == "dep"
+        }
         out: dict[str, tuple[str, str]] = {}
-        for norm in self._subs(own | ns_parts):
+        for norm in self._subs(own | ns_parts) - public:
             if not self.vocab.is_safe(norm):
                 out[norm] = ("product", "manifest")
         for norm in self._subs(

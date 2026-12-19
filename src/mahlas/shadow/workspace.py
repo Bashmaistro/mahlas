@@ -15,10 +15,13 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from mahlas.core.detectors.secrets import PLACEHOLDER_RE
 from mahlas.core.transform import Transformer
+from mahlas.shadow import partial
 
 IGNORED_PARTS = {"__pycache__", ".git", ".mahlas", "node_modules", ".pytest_cache"}
 
@@ -27,8 +30,12 @@ IGNORED_PARTS = {"__pycache__", ".git", ".mahlas", "node_modules", ".pytest_cach
 class Shadow:
     root: Path
     dir: Path
-    manifest: dict[str, dict[str, str]]  # shadow rel path -> {"real": rel path, "sha": ...}
+    manifest: dict[str, dict[str, Any]]
+    """Shadow path -> {"real": path, "sha": of the real file, "spans": see partial.py}."""
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    never: list[str] = field(default_factory=list)
+    """Glob patterns of files that never enter the shadow (`[shadow] never`)."""
+    hide_comments: bool = False
 
     def manifest_real(self) -> list[str]:
         return [m["real"] for m in self.manifest.values()]
@@ -38,9 +45,11 @@ class Shadow:
             json.dumps({"manifest": self.manifest, "skipped": self.skipped}), encoding="utf-8"
         )
 
-    def _write(self, t: Transformer, rel: str, data: bytes) -> str | None:
-        """Write one file's pseudonymized text to work/ and base/; return its shadow path, or
-        None (with a reason in ``skipped``)."""
+    def _write(
+        self, t: Transformer, rel: str, data: bytes, show: list[tuple[int, int]] | None = None
+    ) -> tuple[str, partial.Spans] | None:
+        """Write the shown part of one file, pseudonymized, to work/ and base/. Returns its shadow
+        path and spans, or None (with a reason in ``skipped``)."""
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -57,11 +66,17 @@ class Shadow:
         if shadow_rel in self.manifest and self.manifest[shadow_rel]["real"] != rel:
             self.skipped.append((rel, "pseudonymized path collides with another file"))
             return None
+        lines = text.split("\n")
+        whole = partial.has_marker(text)  # a file that talks about markers is not cut
+        spans = partial.spans_for(
+            rel, lines, None if whole else show, self.hide_comments and not whole
+        )
+        shown = partial.render(shadow_text.split("\n"), spans)
         for d in (self.work, self.base):
             out = d / shadow_rel
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(shadow_text.encode("utf-8"))
-        return shadow_rel
+            out.write_bytes(shown.encode("utf-8"))
+        return shadow_rel, spans
 
     def refresh(self, t: Transformer) -> None:
         """Files nobody edited in the shadow follow the real file if the user changed it."""
@@ -76,12 +91,30 @@ class Shadow:
                 untouched = (self.work / key).read_bytes() == (self.base / key).read_bytes()
             except OSError:
                 continue
-            if untouched and self._write(t, meta["real"], data) == key:
-                meta["sha"] = _sha(data)
+            if not untouched:
+                continue
+            if any(b - a > 1 for a, b in meta["spans"]):
+                # Hidden parts moved. Drop it: this message may pick it again.
+                del self.manifest[key]
+                for d in (self.work, self.base):
+                    (d / key).unlink(missing_ok=True)
+                continue
+            got = self._write(t, meta["real"], data)
+            if got is not None and got[0] == key:
+                meta["sha"], meta["spans"] = _sha(data), got[1]
         self._save()
 
-    def add_files(self, t: Transformer, rels: list[str]) -> None:
-        """Add files to the shadow (the ones already in it are left alone)."""
+    def is_never(self, rel: str) -> bool:
+        return any(fnmatch(rel, p) or fnmatch(rel, p.rstrip("/") + "/*") for p in self.never)
+
+    def add_files(
+        self,
+        t: Transformer,
+        rels: list[str],
+        show: dict[str, list[tuple[int, int]]] | None = None,
+    ) -> None:
+        """Add files to the shadow (the ones already in it are left alone). ``show``: for a file
+        that is only shown in part, the line ranges of that part."""
         self.refresh(t)
         have = {m["real"] for m in self.manifest.values()}
         for raw in rels:
@@ -91,16 +124,56 @@ class Shadow:
                 continue
             if rel in have:
                 continue
+            if self.is_never(rel):
+                self.skipped.append((rel, "never given to Claude ([shadow] never)"))
+                continue
             f = (self.root / rel).resolve()
             if self.root.resolve() not in f.parents or not f.is_file():
                 self.skipped.append((rel, "not a file in the project"))
                 continue
             data = f.read_bytes()
-            key = self._write(t, rel, data)
-            if key is not None:
-                self.manifest[key] = {"real": rel, "sha": _sha(data)}
+            got = self._write(t, rel, data, (show or {}).get(rel))
+            if got is not None:
+                self.manifest[got[0]] = {"real": rel, "sha": _sha(data), "spans": got[1]}
                 have.add(rel)
         self._save()
+
+    def hidden_parts(self, rel: str) -> dict[int, tuple[int, int]]:
+        """Part number -> real line range, for a file of the shadow (real path)."""
+        for key, meta in self.manifest.items():
+            if meta["real"] == rel:
+                base = (self.base / key).read_text(encoding="utf-8").split("\n")
+                return {
+                    int(m.group(1)): tuple(meta["spans"][i])
+                    for i, line in enumerate(base)
+                    if (m := partial.MARKER.match(line))
+                }
+        return {}
+
+    def reveal(
+        self, t: Transformer, rel: str, number: int, show: list[tuple[int, int]] | None = None
+    ) -> bool:
+        """Show more of a file already in the shadow. Edits made so far are kept."""
+        for key, meta in self.manifest.items():
+            real = self.root / rel
+            if meta["real"] != rel or not real.is_file():
+                continue
+            data = real.read_bytes()
+            if _sha(data) != meta["sha"]:
+                return False  # the plan will report the conflict
+            shadow_lines = t.forward(data.decode("utf-8")).split("\n")
+            base, work = (
+                (d / key).read_bytes().decode("utf-8", "replace") for d in (self.base, self.work)
+            )
+            got = partial.reveal(base, work, meta["spans"], number, shadow_lines, show)
+            if got is None:
+                return False
+            (self.base / key).write_bytes(got[0].encode("utf-8"))
+            (self.work / key).write_bytes(got[1].encode("utf-8"))
+            meta["spans"] = got[2]
+            self._save()
+            return True
+        return False
 
     def rebase(self, changes: list[Change], applied: list[str]) -> None:
         """After ``apply_changes``: the applied edits become the new baseline."""
@@ -112,7 +185,9 @@ class Shadow:
                 (self.base / c.shadow).unlink(missing_ok=True)
                 continue
             target = self.root / c.real
-            self.manifest[c.shadow] = {"real": c.real, "sha": _sha(target.read_bytes())}
+            data = target.read_bytes()
+            spans = c.spans or [(i, i + 1) for i in range(data.count(b"\n") + 1)]
+            self.manifest[c.shadow] = {"real": c.real, "sha": _sha(data), "spans": spans}
             dst = self.base / c.shadow
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes((self.work / c.shadow).read_bytes())
@@ -136,6 +211,7 @@ class Change:
     new_text: str = ""
     reason: str = ""
     real_sha: str = ""
+    spans: partial.Spans = field(default_factory=list)
 
     @property
     def diff(self) -> str:
@@ -184,12 +260,20 @@ def neutral_dest(t: Transformer) -> Path:
     raise RuntimeError("no folder with a neutral path is available for a shadow workspace")
 
 
-def build_shadow(root: Path, t: Transformer, rels: list[str], dest: Path) -> Shadow:
+def build_shadow(
+    root: Path,
+    t: Transformer,
+    rels: list[str],
+    dest: Path,
+    *,
+    never: list[str] | None = None,
+    hide_comments: bool = False,
+) -> Shadow:
     # 12 digits: a longer run of digits can look like a card number to the leak guard.
     sid = time.strftime("%y%m%d%H%M%S")
     while (dest / sid).exists():
         sid = str(int(sid) + 1)
-    sh = Shadow(root, dest / sid, {})
+    sh = Shadow(root, dest / sid, {}, never=never or [], hide_comments=hide_comments)
     if t.forward(str(sh.work / "x.py")) != str(sh.work / "x.py"):
         raise RuntimeError("the shadow folder path would be changed by the transform")
     sh.work.mkdir(parents=True)
@@ -207,7 +291,7 @@ def _unrestorable(old: str, new: str) -> bool:
     return bool(_placeholders(new) - _placeholders(old))
 
 
-def _modify(sh: Shadow, t: Transformer, key: str, meta: dict[str, str]) -> Change | None:
+def _modify(sh: Shadow, t: Transformer, key: str, meta: dict[str, Any]) -> Change | None:
     base = (sh.base / key).read_text(encoding="utf-8")
     try:
         edited = (sh.work / key).read_text(encoding="utf-8")
@@ -226,14 +310,15 @@ def _modify(sh: Shadow, t: Transformer, key: str, meta: dict[str, str]) -> Chang
             old,
             reason="real file changed since the shadow was built",
         )
-    a, b, real_lines = base.split("\n"), edited.split("\n"), old.split("\n")
-    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
-    for tag, i1, i2, j1, j2 in reversed(ops):
-        if tag == "equal":
-            continue
-        new_lines = t.reverse("\n".join(b[j1:j2])).split("\n") if j2 > j1 else []
-        real_lines[i1:i2] = new_lines
-    new = "\n".join(real_lines)
+    # base and edited are read with universal newlines, the real file is not.
+    eol = "\r" if old.count("\r\n") * 2 > old.count("\n") else ""
+    try:
+        lines, spans = partial.splice(
+            old.split("\n"), base.split("\n"), edited.split("\n"), meta["spans"], t.reverse, eol
+        )
+    except partial.HiddenPartChanged:
+        return Change("conflict", meta["real"], key, old, reason="a hidden part was changed")
+    new = "\n".join(lines)
     if _unrestorable(old, new):
         return Change(
             "conflict",
@@ -242,7 +327,7 @@ def _modify(sh: Shadow, t: Transformer, key: str, meta: dict[str, str]) -> Chang
             old,
             reason="a secret placeholder cannot be restored (values live only in memory)",
         )
-    return Change("modify", meta["real"], key, old, new, real_sha=meta["sha"])
+    return Change("modify", meta["real"], key, old, new, real_sha=meta["sha"], spans=spans)
 
 
 def plan_changes(sh: Shadow, t: Transformer) -> list[Change]:
@@ -270,7 +355,9 @@ def plan_changes(sh: Shadow, t: Transformer) -> list[Change]:
             out.append(Change("conflict", real, key, reason="new file is not UTF-8 text"))
             continue
         new = t.reverse(text)
-        if (sh.root / real).exists():
+        if partial.has_marker(text):
+            out.append(Change("conflict", real, key, reason="the new file copies a hidden part"))
+        elif (sh.root / real).exists():
             out.append(Change("conflict", real, key, reason="a file with this name already exists"))
         elif _unrestorable("", new):
             out.append(

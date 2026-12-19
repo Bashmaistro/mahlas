@@ -18,6 +18,7 @@ diacritics (``musteri``) matches ``müşteri``.
 from __future__ import annotations
 
 import bisect
+from collections.abc import Callable, Iterable
 from functools import lru_cache
 from importlib import resources
 
@@ -32,6 +33,7 @@ AMBIGUOUS_NAMES = frozenset(
     zafer keskin kalkan erdem ufuk eylul ruya hilal gul sevim yaman tunc kus alp ata kilic
     kaplan oral can ay su mark will grant bill rose frank carol june april may hope faith joy
     art young white green king hall hill parker turner baker cook wright brown
+    duygu alan mine amber acar emin ulas dogan
     """.split()
 )
 
@@ -68,6 +70,26 @@ def _top_by_zipf(lang: str, min_zipf: float, limit: int = 200_000) -> list[str]:
     words = wordfreq.top_n_list(lang, limit)  # sorted by frequency, most frequent first
     end = bisect.bisect_right(words, -min_zipf, key=lambda w: -wordfreq.zipf_frequency(w, lang))
     return words[:end]
+
+
+WORD_LANGS = ("en", "tr", "fr", "de", "es", "pt", "it", "nl")
+
+
+@lru_cache(maxsize=1)
+def _all_words() -> str:
+    import wordfreq
+
+    words = {
+        fold(w) for lang in WORD_LANGS for w in wordfreq.top_n_list(lang, 40_000) if len(w) >= 5
+    }
+    return "\n".join(sorted(words))
+
+
+def part_of_word(project_words: Iterable[str] = ()) -> Callable[[str], bool]:
+    """Is a text part of an ordinary word in a common language, or of a word of the project?
+    UI texts come in many languages, also ones the SAFE vocabulary does not cover."""
+    own = "\n".join(project_words)
+    return lambda text: text in _all_words() or text in own
 
 
 class Vocabulary:

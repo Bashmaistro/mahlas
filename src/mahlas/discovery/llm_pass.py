@@ -15,6 +15,8 @@ from mahlas.core.casing import fold
 from mahlas.core.split import subwords
 from mahlas.discovery.gitmeta import _git
 from mahlas.discovery.scanner import Decision, Scanner, ScanReport
+from mahlas.discovery.suspects import SUSPECT, drop_public, find_suspects
+from mahlas.llm.backend import LLMBackend
 from mahlas.llm.classifier import Classifier, TermInput
 
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
@@ -30,6 +32,7 @@ class LLMPassReport:
     to_safe: int = 0
     ner_terms: int = 0
     failed_batches: int = 0
+    suspects: int = 0
 
 
 def free_texts(root: Path, paths: list[str], limit: int = MAX_FREE_TEXTS) -> list[str]:
@@ -44,6 +47,27 @@ def free_texts(root: Path, paths: list[str], limit: int = MAX_FREE_TEXTS) -> lis
                 continue
             texts += [p.strip() for p in _PARA.split(text) if 20 <= len(p.strip()) <= 1000]
     return texts[:limit]
+
+
+async def hide_suspects(
+    scanner: Scanner, report: ScanReport, backend: LLMBackend | None = None
+) -> int:
+    """Compound names that look like products: hidden until the user says otherwise."""
+    user = {fold(x) for x in scanner.user.safe} | {fold(x.term) for x in scanner.user.sensitive}
+    public = [v for k, v in scanner.vault.hints() if k == "dep"]
+    found = [(w, n) for w, n in find_suspects(scanner.texts(report.paths), public)]
+    names = [w for w, _ in found if fold(w) not in user]
+    if backend is not None:
+        names = await drop_public(backend, names)
+    counts = dict(found)
+    have = {d.norm for d in report.decisions if d.decision == "sensitive"}
+    new = [
+        Decision(fold(w), w, "sensitive", "other", SUSPECT, counts[w])
+        for w in names
+        if fold(w) not in have
+    ]
+    report.decisions = [d for d in report.decisions if d.norm not in {x.norm for x in new}] + new
+    return len(new)
 
 
 async def refine(
@@ -114,6 +138,7 @@ async def refine(
                 )
             out.ner_terms += 1
 
+    out.suspects = await hide_suspects(scanner, report, classifier.backend)
     out.failed_batches = classifier.stats.failed_batches
     vault.set_terms(
         [(d.norm, d.surface, d.decision, d.category, d.source, d.count) for d in report.decisions]

@@ -383,13 +383,13 @@ def test_claude_continues_after_asking_for_files(proj: Path, t: Transformer) -> 
             (sh.work / needs.FILE).write_text("globex_billing.py", encoding="utf-8")
         return "s1"
 
-    def add(project: Path, shadow: Any, tr: Any, wanted: list[str]) -> list[str]:
+    def add(project: Path, shadow: Any, tr: Any, wanted: list[str]) -> tuple[list[str], list[str]]:
         shadow.add_files(tr, wanted)
-        return wanted
+        return wanted, []
 
     ui = SimpleNamespace(
         engine=SimpleNamespace(pipeline=SimpleNamespace(t=t)), events=queue.Queue(),
-        _run_claude=run, _add_needed=add,
+        _run_claude=run, _add_needed=add, _shown=App._shown,
     )  # fmt: skip
     App._run_in_shadow(ui, "task", proj, sh, None)  # type: ignore[arg-type]
     assert [(s, shell) for _, s, shell in runs] == [(None, False), ("s1", False)]

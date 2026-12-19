@@ -9,7 +9,7 @@ from pathlib import Path
 from mahlas.audit.log import AuditLog
 from mahlas.config import Config
 from mahlas.core.transform import Transformer
-from mahlas.discovery.vocabulary import get_vocabulary
+from mahlas.discovery.vocabulary import get_vocabulary, part_of_word
 from mahlas.llm.backend import LLMError, make_backend
 from mahlas.llm.classifier import Classifier
 from mahlas.llm.worker import Worker
@@ -45,8 +45,11 @@ def build_transformer(root: Path, cfg: Config) -> tuple[Transformer, Vault]:
         min_term_len=cfg.policy.min_term_len,
         strict=strict,
         is_safe_word=vocab.is_safe,
+        in_real_word=part_of_word([n for n, *_ in vault.terms()]),
     )
     vault.load_into(t)
+    if t.retire_bad_aliases():
+        vault.drop_aliases_except(set(t.by_alias))
     # Scan decisions first; terms.yaml (the user) is applied last and wins.
     decided: set[str] = set()
     for norm, surface, decision, category, _source, _count in vault.terms():

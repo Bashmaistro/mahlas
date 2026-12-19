@@ -283,7 +283,11 @@ class App(tk.Tk):
             bar, text="Dosya düzenlemeye izin ver", variable=self.edits, bg=BG, fg=MUTED,
             selectcolor=PANEL, activebackground=BG, activeforeground=FG,
         ).pack(side="left", padx=10)  # fmt: skip
-        for text, cmd in (("Klasör…", self._pick), ("Yeni sohbet", self._new_chat)):
+        for text, cmd in (
+            ("Klasör…", self._pick),
+            ("Adlar…", self._names),
+            ("Yeni sohbet", self._new_chat),
+        ):
             tk.Button(bar, text=text, command=cmd, bg=PANEL, fg=FG, relief="flat", padx=10).pack(
                 side="left", padx=3
             )
@@ -440,13 +444,16 @@ class App(tk.Tk):
 
         from mahlas.config import Config
         from mahlas.discovery.scanner import walk
-        from mahlas.shadow.brief import write_brief
+        from mahlas.shadow.brief import drop_background, write_brief
+        from mahlas.shadow.parts import parts_of
         from mahlas.shadow.select import SelectionError, select_files
-        from mahlas.shadow.workspace import build_shadow, neutral_dest
+        from mahlas.shadow.workspace import Shadow, build_shadow, neutral_dest
 
         cfg = Config.load(project / "mahlas.toml")
         files, _ = walk(project, cfg.scan.exclude, False)
         files = [f.replace("\\", "/") for f in files]
+        probe = Shadow(project, project, {}, never=cfg.shadow.never)
+        files = [f for f in files if not probe.is_never(f)]
         backend = self._backend(project)
         assert self.engine.pipeline is not None
         t = self.engine.pipeline.t
@@ -463,21 +470,33 @@ class App(tk.Tk):
                         raise
                     sel = None  # a follow-up may need nothing new
                 if self.shadow is None:
-                    self.shadow = build_shadow(project, t, [], neutral_dest(t))
+                    self.shadow = build_shadow(
+                        project, t, [], neutral_dest(t),
+                        never=cfg.shadow.never, hide_comments=cfg.shadow.hide_comments,
+                    )  # fmt: skip
                 if sel is not None:
-                    self.shadow.add_files(t, sel.paths)
+                    show = None
+                    if cfg.shadow.partial:
+                        self.events.put(("status", "Yerel model gerekli parçaları seçiyor..."))
+                        have = set(self.shadow.manifest_real())
+                        new = [p for p in sel.paths if p not in have]
+                        show = await parts_of(backend, ask, project, new)
+                    self.shadow.add_files(t, sel.paths, show)
                 self.events.put(("status", "Yerel model görevi yazıyor..."))
                 task = await write_brief(backend, self.turns, prompt)
+                if cfg.shadow.narrow_task:
+                    task, dropped = await drop_background(backend, task)
+                    if dropped:
+                        out = "\n  ".join(dropped)
+                        note = f"Claude'a gönderilmeyen cümleler:\n  {out}\n"
+                        self.events.put(("item", Item("text", note)))
                 return sel, task
             finally:
                 await backend.aclose()
 
         sel, task = asyncio.run(run())
         sh = self.shadow
-        lines = "".join(
-            f"  {p}  ({sel.reasons[p]})\n" if sel and p in sel.reasons else f"  {p}\n"
-            for p in sh.manifest_real()
-        )
+        lines = "".join(f"  {p}{self._shown(sh, p)}\n" for p in sh.manifest_real())
         skipped = "".join(f"  atlanan: {p} ({why})\n" for p, why in sh.skipped[-5:])
         self.events.put(
             ("item", Item("text", f"Gölge alan: {len(sh.manifest)} dosya\n{lines}{skipped}"))
@@ -521,32 +540,102 @@ class App(tk.Tk):
             if not wanted:
                 return
             self.events.put(("status", "Claude eksik dosya istedi, yerel model arıyor..."))
-            added = self._add_needed(project, shadow, t, wanted)
-            names = "".join(f"  + {p}\n" for p in added) or "  (bulunamadı)\n"
+            added, parts = self._add_needed(project, shadow, t, wanted)
+            names = "".join(f"  + {p}{self._shown(shadow, p)}\n" for p in added)
+            names += "".join(f"  + {p}: yeni bölüm{self._shown(shadow, p)}\n" for p in parts)
+            names = names or "  (bulunamadı)\n"
             self.events.put(("item", Item("text", f"\nClaude'un istediği dosyalar:\n{names}")))
             self.events.put(("status", "Claude devam ediyor..."))
-            message = needs.follow_up(len(added))
+            message = needs.follow_up(len(added), len(parts))
 
-    def _add_needed(self, project: Path, shadow: Any, t: Any, wanted: list[str]) -> list[str]:
+    @staticmethod
+    def _shown(sh: Any, rel: str) -> str:
+        """ " (41 / 680 satır)" for a file that is shown in part."""
+        meta = next(m for m in sh.manifest.values() if m["real"] == rel)
+        spans = meta["spans"]
+        hidden = sum(b - a for a, b in spans if b - a > 1)
+        seen = sum(1 for a, b in spans if b - a == 1)
+        return f"  ({seen} satır görünüyor, {hidden} satır gizli)" if hidden else ""
+
+    def _names(self) -> None:
+        """Which guessed names stay hidden, plus names the scan does not know."""
+        from mahlas.ui.names import decide, guessed
+
+        if self.busy:
+            return
+        rows = guessed(self.project)
+        win = tk.Toplevel(self, bg=BG)
+        win.title("Gizlenen adlar")
+        win.geometry("460x560")
+        tk.Label(
+            win, bg=BG, fg=FG, justify="left", wraplength=420, anchor="w",
+            text="Tarama bu adları tahminle gizliyor. Claude'un görebileceği adların seçimini "
+            "kaldır." if rows else "Henüz tahmin edilen ad yok. İlk mesajda proje taranır.",
+        ).pack(fill="x", padx=14, pady=(12, 6))  # fmt: skip
+        box = tk.Listbox(
+            win, selectmode="multiple", bg=PANEL, fg=FG, font=MONO, bd=0, selectbackground=ACCENT,
+            exportselection=False, activestyle="none",
+        )  # fmt: skip
+        box.pack(fill="both", expand=True, padx=14)
+        for name, count in rows:
+            box.insert("end", f"{name}  ×{count}")
+        box.selection_set(0, "end")
+        tk.Label(win, text="Gizlenecek başka adlar (virgülle ayır):", bg=BG, fg=MUTED).pack(
+            anchor="w", padx=14, pady=(10, 2)
+        )
+        extra = tk.Entry(win, bg=PANEL, fg=FG, font=MONO, bd=0, insertbackground=FG)
+        extra.pack(fill="x", padx=14, ipady=5)
+
+        def save() -> None:
+            keep = set(box.curselection())  # type: ignore[no-untyped-call]
+            more = [x.strip() for x in extra.get().split(",") if len(x.strip()) >= 3]
+            hide = [n for i, (n, _) in enumerate(rows) if i in keep] + more
+            decide(self.project, hide, [n for i, (n, _) in enumerate(rows) if i not in keep])
+            win.destroy()
+            self.engine.stop()  # the next message starts with the new names
+            self._new_chat()
+            self._say(f"{len(hide)} ad gizli kalacak. Yeni sohbet başladı.\n", "ok")
+
+        tk.Button(
+            win, text="Kaydet", command=save, bg=ACCENT, fg="white", relief="flat", padx=14
+        ).pack(anchor="e", padx=14, pady=12)
+
+    def _add_needed(
+        self, project: Path, shadow: Any, t: Any, wanted: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """Adds what Claude asked for. Returns the new files and the files with new parts."""
         import asyncio
 
         from mahlas.config import Config
         from mahlas.discovery.scanner import walk
+        from mahlas.shadow.parts import parts_of, split_wants
         from mahlas.shadow.select import find_needed
 
-        files, _ = walk(project, Config.load(project / "mahlas.toml").scan.exclude, False)
+        cfg = Config.load(project / "mahlas.toml")
+        more, others = split_wants(wanted, shadow)
+        parts = [rel for rel, n, ranges in more if shadow.reveal(t, rel, n, ranges)]
+        if not others:
+            return [], list(dict.fromkeys(parts))
+        files, _ = walk(project, cfg.scan.exclude, False)
+        names = [f.replace("\\", "/") for f in files]
+        names = [f for f in names if not shadow.is_never(f)]
         have = set(shadow.manifest_real())
         backend = self._backend(project)
 
-        async def run() -> list[str]:
+        async def run() -> None:
             try:
-                names = [f.replace("\\", "/") for f in files]
-                return await find_needed(backend, wanted, project, names, have)
+                found = await find_needed(backend, others, project, names, have)
+                show = None
+                if cfg.shadow.partial:
+                    task = f"{self._prompt}\n" + "\n".join(others)
+                    show = await parts_of(backend, task, project, found)
+                shadow.add_files(t, found, show)
             finally:
                 await backend.aclose()
 
-        shadow.add_files(t, asyncio.run(run()))
-        return [p for p in shadow.manifest_real() if p not in have]
+        asyncio.run(run())
+        new = [p for p in shadow.manifest_real() if p not in have]
+        return new, list(dict.fromkeys(parts))
 
     def _work(self, prompt: str, mode: Mode, project: Path, session: str | None) -> None:
         started = time.time()

@@ -63,6 +63,13 @@ class AuditConfig(_Section):
     keep_last: int = 20  # egress payloads kept for `mahlas inspect`; 0 disables
 
 
+class ShadowConfig(_Section):
+    never: list[str] = []  # glob patterns of files Claude never gets, not even pseudonymized
+    partial: bool = True  # only the parts of long files the task needs
+    hide_comments: bool = True
+    narrow_task: bool = True  # leave out sentences that are only background
+
+
 class Config(_Section):
     proxy: ProxyConfig = ProxyConfig()
     policy: PolicyConfig = PolicyConfig()
@@ -70,6 +77,7 @@ class Config(_Section):
     scan: ScanConfig = ScanConfig()
     vocab: VocabConfig = VocabConfig()
     llm: LLMConfig = LLMConfig()
+    shadow: ShadowConfig = ShadowConfig()
 
     @classmethod
     def load(cls, path: Path | None) -> Config:

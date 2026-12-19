@@ -137,11 +137,15 @@ class Transformer:
         min_term_len: int = 3,
         strict: bool = False,
         is_safe_word: Callable[[str], bool] | None = None,
+        in_real_word: Callable[[str], bool] | None = None,
         cache_size: int = 20_000,
     ) -> None:
         self._key = key
         self.strict = strict
         self.is_safe_word = is_safe_word
+        self.in_real_word = in_real_word
+        """Is this text a part of some ordinary word? Reverse matches inside words, so such an
+        alias would change text that was never pseudonymized (I2)."""
         self.cache_size = cache_size
         self.extra_secret_patterns = list(extra_secret_patterns)
         self.substring_min_len = substring_min_len
@@ -226,6 +230,31 @@ class Transformer:
 
     # ------------------------------------------------------------ vault loading
 
+    def retire_bad_aliases(self) -> int:
+        """Drop loaded aliases that are part of a real word (made before that was checked). Their
+        terms get a new alias on next use."""
+        if self.in_real_word is None:
+            return 0
+        bad = {a for a in self.by_alias if self.in_real_word(a)}
+        for alias in bad:
+            term = self.by_alias.pop(alias).term
+            left = [v for v in self.variants[term] if v.alias != alias]
+            if left:
+                self.variants[term] = left
+            else:
+                del self.variants[term]
+        for original, surface in list(self.o2a.items()):
+            if fold(surface) in bad:
+                del self.o2a[original]
+                del self.a2o[surface]
+        if bad:
+            self.aliases = aliasgen.AliasIndex()
+            for alias in self.by_alias:
+                self.aliases.add(alias)
+            self._v_rev += 1
+            self.epoch += 1
+        return len(bad)
+
     def load_variant(self, term: str, alias: str, base: str) -> None:
         v = Variant(alias, term, base)
         self.variants.setdefault(term, []).append(v)
@@ -251,6 +280,8 @@ class Transformer:
             return True
         if self.is_safe_word is not None and self.is_safe_word(word):
             return True  # an alias must not be a real word
+        if self.in_real_word is not None and self.in_real_word(word):
+            return True  # ... nor a part of one (reverse would change that word)
         n = len(word)
         subs = {word[i:j] for i in range(n) for j in range(i + self.min_term_len, n + 1)}
         if any(sub in self.terms for sub in subs):

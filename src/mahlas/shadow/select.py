@@ -82,7 +82,7 @@ def index_line(root: Path, rel: str) -> str:
     return f"{rel} ({text.count(chr(10)) + 1} lines): {', '.join(names)}"
 
 
-def rank(searches: list[str], texts: dict[str, str]) -> list[str]:
+def scores(searches: list[str], texts: dict[str, str]) -> dict[str, float]:
     """Files that match the searches, best first. A rare match counts more than a common one, a
     match in the path more than one in the content, a whole search word more than its parts."""
     weights: dict[str, float] = {}
@@ -101,7 +101,11 @@ def rank(searches: list[str], texts: dict[str, str]) -> list[str]:
         ):
             for f in hits:
                 score[f] += factor * weight * math.log((1 + len(texts)) / len(hits))
-    return [f for f in sorted(texts, key=lambda f: -score[f]) if score[f] > 0]
+    return {f: score[f] for f in sorted(texts, key=lambda f: -score[f]) if score[f] > 0}
+
+
+def rank(searches: list[str], texts: dict[str, str]) -> list[str]:
+    return list(scores(searches, texts))
 
 
 def _read(root: Path, rel: str) -> str:

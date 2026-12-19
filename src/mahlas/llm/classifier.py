@@ -39,6 +39,9 @@ class T1Result(BaseModel):
     results: list[Verdict]
 
 
+MAX_ENTITIES = 60
+
+
 class Entity(BaseModel):
     text: str
     category: Category = "other"
@@ -46,7 +49,9 @@ class Entity(BaseModel):
 
 
 class T2Result(BaseModel):
-    entities: list[Entity]
+    # A limit in the schema: without one a small model repeats names until the token limit and
+    # the whole batch is lost.
+    entities: list[Entity] = Field(max_length=MAX_ENTITIES)
 
 
 @dataclass

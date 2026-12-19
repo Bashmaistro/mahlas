@@ -12,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 
+from mahlas.core.casing import fold
 from mahlas.core.transform import Transformer
 
 SCHEMA_VERSION = 1
@@ -135,6 +136,19 @@ class Vault:
             "SELECT kind, original_value, fake_value FROM fake"
         ):
             t.load_fake(kind, original, fake)
+
+    def drop_aliases_except(self, keep: set[str]) -> None:
+        """Forget retired aliases and their stored casings."""
+        with self.lock, self.db:
+            gone = [a for (a,) in self.db.execute("SELECT alias FROM alias_variant")]
+            gone = [a for a in gone if a not in keep]
+            self.db.executemany("DELETE FROM alias_variant WHERE alias = ?", [(a,) for a in gone])
+            bad = set(gone)
+            rows = [s for (s,) in self.db.execute("SELECT alias_surface FROM surface")]
+            self.db.executemany(
+                "DELETE FROM surface WHERE alias_surface = ?",
+                [(s,) for s in rows if fold(s) in bad],
+            )
 
     def flush(self, t: Transformer) -> int:
         entries, t.journal = t.journal, []

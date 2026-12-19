@@ -150,3 +150,17 @@ def test_dependency_lock_files_are_skipped(repo: Path) -> None:
     git(repo, "add", "-A")
     scan, _ = scanner(repo)
     assert "kestrelon" not in {d.norm[:9] for d in scan.run().decisions}
+
+
+def test_a_dependency_written_joined_is_not_an_own_name(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(
+        '{"name": "quolter", "dependencies": {"zorble-kit": "1"}}', encoding="utf-8"
+    )
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "package.json").write_text('{"name": "zorblekit"}', encoding="utf-8")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    scan, _ = scanner(tmp_path)
+    got = decisions(scan.run().decisions)
+    assert got["quolter"][0] == "sensitive"
+    assert got["zorblekit"][0] != "sensitive"

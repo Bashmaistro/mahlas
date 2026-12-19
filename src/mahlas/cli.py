@@ -174,7 +174,7 @@ def scan(
         typer.echo(
             f"llm {b.model}: {lr.classified} classified, {lr.cached} cached, "
             f"{lr.to_sensitive} -> sensitive, {lr.to_safe} -> safe, {lr.ner_terms} names from "
-            f"free text, {lr.failed_batches} failed batches"
+            f"free text, {lr.suspects} compound names, {lr.failed_batches} failed batches"
         )
         r.decisions.sort(key=lambda d: (-d.count, d.norm))
     vault.close()
