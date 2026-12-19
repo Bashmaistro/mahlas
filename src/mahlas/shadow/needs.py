@@ -30,8 +30,6 @@ NOTE = (
 _IN_REPLY = re.compile(
     r"([\w./\\-]+\.\w+)[`'\"*]*\s*:\s*[`'\"*]*(parts?\s+\d+(?:\s*(?:,|and|-)\s*\d+)*)"
 )
-    r"([\w./\\-]+\.\w+)[`'\"*]*\s*:\s*[`'\"*]*(parts?\s+\d+(?:\s*(?:,|and|-)\s*\d+)*)"
-)
 
 
 def take(sh: Shadow, t: Transformer, reply: str = "") -> list[str]:
