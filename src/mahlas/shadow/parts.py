@@ -22,6 +22,7 @@ MAX_PIECES = 24
 PIECE_CHARS = 1500
 NAMED_PIECES = 3
 FALLBACK_PIECES = 2
+MAX_SHOWN = 5  # pieces per file; Claude asks for more if it needs them
 PARALLEL = 0.8  # this similar in structure: one decision for both files
 SYSTEM = (
     "You get a coding task and one file of the project in numbered pieces. For each piece answer "
@@ -72,7 +73,9 @@ async def choose_parts(backend: LLMBackend, task: str, rel: str, text: str) -> R
     except Exception:
         raw = None
     keep = {k for k in asked if isinstance(raw, dict) and raw.get(k) is True} | set(named)
-    chosen = sorted(int(k[1:]) for k in keep or ranked[:FALLBACK_PIECES])
+    best_first = [k for k in ranked if k in keep] + [k for k in asked if k not in ranked]
+    picked = [k for k in best_first if k in keep][:MAX_SHOWN] or ranked[:FALLBACK_PIECES]
+    chosen = sorted(int(k[1:]) for k in picked)
     return [pieces[i] for i in chosen]
 
 

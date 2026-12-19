@@ -75,6 +75,16 @@ def _top_by_zipf(lang: str, min_zipf: float, limit: int = 200_000) -> list[str]:
 WORD_LANGS = ("en", "tr", "fr", "de", "es", "pt", "it", "nl")
 
 
+FOREIGN_ZIPF = 3.5
+
+
+@lru_cache(maxsize=1)
+def _foreign_words() -> frozenset[str]:
+    return frozenset(
+        fold(w) for lang in WORD_LANGS[2:] for w in _top_by_zipf(lang, FOREIGN_ZIPF) if len(w) >= 3
+    )
+
+
 @lru_cache(maxsize=1)
 def _all_words() -> str:
     import wordfreq
@@ -142,6 +152,11 @@ class Vocabulary:
     def is_safe(self, norm: str) -> bool:
         """An ordinary word that is not a person name."""
         return not self.is_name(norm) and self.is_word(norm)
+
+    def is_ordinary(self, norm: str) -> bool:
+        """``is_safe``, or a common word of another language: UI texts are translated. Only for
+        words the scan did not decide on, so a project name that is such a word stays hidden."""
+        return self.is_safe(norm) or (not self.is_name(norm) and norm in _foreign_words())
 
     def zipf(self, norm: str) -> float:
         return _zipf(norm)

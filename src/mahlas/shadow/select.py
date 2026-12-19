@@ -52,6 +52,15 @@ CREDENTIALS = re.compile(
     r"|google-services\.json|googleservice-info\.plist|id_(rsa|ed25519|ecdsa))$",
     re.I,
 )
+# Documents describe the whole project: what it is, who makes it, what is planned. They are
+# picked only when the task or the request names them.
+DOCUMENT = re.compile(r"\.(md|mdx|markdown|rst|adoc|txt|docx?|pdf|odt)$", re.I)
+NEEDED = (
+    "A programmer asked for existing files of a project. For each file id answer true when the "
+    "file is one of the files that a line of the request asks for, also when the real path or "
+    "extension is a bit different from the guess. Answer false for a file that only uses the same "
+    "words."
+)
 NARROW = (
     "You get a coding task and candidate files. For each file id answer true when the task must "
     "change that file, or cannot be done without reading it. Answer false for all others."
@@ -115,9 +124,11 @@ def _read(root: Path, rel: str) -> str:
         return ""
 
 
-def _searchable(rel: str) -> bool:
+def _searchable(rel: str, asked: str) -> bool:
     p = Path(rel)
     if CREDENTIALS.search(rel):
+        return False
+    if DOCUMENT.search(rel) and not re.search(rf"(?<!\w){re.escape(p.stem)}(?!\w)", asked, re.I):
         return False
     return p.suffix.lower() not in BINARY_EXT | {".svg"} and p.name.lower() not in LOCK_FILES
 
@@ -136,7 +147,11 @@ async def _searches(backend: LLMBackend, task: str) -> list[str]:
 
 
 async def _narrow(
-    backend: LLMBackend, task: str, candidates: list[str], lines: dict[str, str]
+    backend: LLMBackend,
+    task: str,
+    candidates: list[str],
+    lines: dict[str, str],
+    system: str = NARROW,
 ) -> list[str]:
     """One yes/no per candidate. The schema requires an answer for each, so a small model cannot
     lose a file by forgetting it, or name one that does not exist."""
@@ -150,7 +165,7 @@ async def _narrow(
     try:
         raw = await backend.complete_json(
             [
-                {"role": "system", "content": NARROW},
+                {"role": "system", "content": system},
                 {"role": "user", "content": f"Task:\n{task}\n\nFiles:\n{listing}"},
             ],
             schema,
@@ -167,7 +182,7 @@ async def select_files(
     """The local model says what to search for, the project is searched, and the model decides on
     each hit. Choosing from a list of every file was slower and changed with a single character."""
     searches = await _searches(backend, task)
-    texts = {rel: _read(root, rel) for rel in files if _searchable(rel)}
+    texts = {rel: _read(root, rel) for rel in files if _searchable(rel, task)}
     candidates = rank(searches, texts)[:MAX_CANDIDATES]
     if not candidates:
         raise SelectionError("the local model's searches matched no file")
@@ -188,10 +203,10 @@ async def find_needed(
     max_files: int = 12,
 ) -> list[str]:
     """Files Claude Code asked for while working (real names). May be empty."""
-    texts = {rel: _read(root, rel) for rel in files if rel not in have and _searchable(rel)}
+    asked = "\n".join(needs)
+    texts = {rel: _read(root, rel) for rel in files if rel not in have and _searchable(rel, asked)}
     candidates = rank(needs, texts)[:MAX_CANDIDATES]
     if not candidates:
         return []
     lines = {rel: index_line(root, rel) for rel in candidates}
-    task = "A coding assistant asked for these existing files:\n" + "\n".join(needs)
-    return (await _narrow(backend, task, candidates, lines))[:max_files]
+    return (await _narrow(backend, asked, candidates, lines, NEEDED))[:max_files]

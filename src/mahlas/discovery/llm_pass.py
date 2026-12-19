@@ -23,6 +23,8 @@ DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 MAX_FREE_TEXTS = 400
 _PARA = re.compile(r"\n\s*\n")
 
+MIN_ID_DIGITS = 6
+
 
 @dataclass
 class LLMPassReport:
@@ -121,8 +123,10 @@ async def refine(
             continue
         for sub in subwords(ent.text):
             norm = fold(sub)
-            if len(norm) < scanner.min_term_len or scanner.vocab.is_safe(norm):
+            if len(norm) < scanner.min_term_len or scanner.vocab.is_ordinary(norm):
                 continue
+            if norm.isdigit() and len(norm) < MIN_ID_DIGITS:
+                continue  # 100 is a number in the code, not a name
             current = by_norm.get(norm)
             if current is not None and current.source in ("user", "manifest", "git"):
                 continue

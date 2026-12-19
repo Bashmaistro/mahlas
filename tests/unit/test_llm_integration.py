@@ -137,3 +137,25 @@ async def test_background_task_runs_with_the_app() -> None:
     async with app.router.lifespan_context(app):
         await asyncio.wait_for(ran.wait(), 1)
     assert stopped.is_set()
+
+
+class Names(Judge):
+    """Finds names where there are none, as a small model does in lists of numbers."""
+
+    async def complete_json(self, messages: Any, schema: Any, *, max_tokens: int) -> Any:
+        if "entities" in schema["properties"]:
+            found = ["100", "Tagebuch", "6839012345", "Berkcan"]
+            return {
+                "entities": [{"text": x, "category": "other", "confidence": 0.9} for x in found]
+            }
+        return await super().complete_json(messages, schema, max_tokens=max_tokens)
+
+
+async def test_numbers_and_foreign_words_are_not_names(repo: Path) -> None:
+    vault = Vault(repo / ".mahlas" / "vault.db")
+    scanner = Scanner(repo, vault, get_vocabulary())
+    report = scanner.run()
+    await refine(scanner, report, Classifier(Names()), threshold=0.7, doc_paths=report.paths)
+    hidden = {x.norm for x in report.decisions if x.source == "llm-ner"}
+    assert hidden == {"6839012345", "berkcan"}
+    vault.close()
