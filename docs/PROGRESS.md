@@ -344,7 +344,21 @@ task found these faults, all fixed with tests (`test_run_findings.py`):
   one yes/no batch did not work at all (blocks of equal answers); one name with its lines does.
   Without a local model all these names stay hidden, so readability is worse there.
 
+A second, algorithmic task (three functions with ties, invalid dates and a speed limit; 34 hidden
+checks, checked against a reference and 8 broken versions of it), one run per arm:
+- 34/34 with and without mahlas on the first run, 178 s against 170 s, no real name sent, 341 of
+  about 55k lines shown, no file requested.
+- Fault: 21 ordinary words of the task text were replaced, because the project never uses them.
+  Claude guessed the meaning and said that one sentence arrived broken. Fixed in `shadow/words.py`.
+  The classifier alone released a name with a meaning; with the second question ("which words name
+  somebody") it released 0 of 16 hidden names and 49 of 51 ordinary words in 12 messages it was
+  not tuned on, about 2 s per message.
+- With comments hidden, Claude does not see how the project documents its code and writes fewer
+  doc comments itself.
+
 Open:
+- A name that is in the dictionary and unknown to the project ("turna", "marigold" as a codename in
+  a message) is sent as it is. The new question finds most of them, but is not used to hide words yet.
 - The four runs were on the same task, and fixes were made between them. The last one is not an
   independent test.
 - Claude still understands what the edited feature does. That cannot be hidden from whoever edits it.

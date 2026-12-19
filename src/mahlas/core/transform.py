@@ -434,12 +434,46 @@ class Transformer:
             return  # only terms seen for the first time
         if len(self.pending_unknown) >= PENDING_MAX and norm not in self.pending_unknown:
             return
+        self._add_context(self.pending_unknown, norm, surface, text, s, e)
+
+    @staticmethod
+    def _add_context(
+        out: dict[str, tuple[str, list[str]]], norm: str, surface: str, text: str, s: int, e: int
+    ) -> None:
         window = text[max(0, s - CONTEXT_RADIUS) : e + CONTEXT_RADIUS]
         for d in sorted(detect_secrets(window), key=lambda d: -d.start):
             window = window[: d.start] + "****" + window[d.end :]
-        entry = self.pending_unknown.setdefault(norm, (surface, []))
+        entry = out.setdefault(norm, (surface, []))
         if len(entry[1]) < 3:
             entry[1].append(" ".join(window.split()))
+
+    def new_unknown(self, text: str) -> dict[str, tuple[str, list[str]]]:
+        """Words of ``text`` that would be hidden only because nothing is known about them, with
+        their contexts (secrets masked). Words that already have an alias are not new. Nothing
+        is replaced or remembered."""
+        out: dict[str, tuple[str, list[str]]] = {}
+        if not self.strict:
+            return out
+        for sp in self.forward_spans(text):
+            if sp.kind == Kind.UNKNOWN and sp.ref not in self.terms:
+                self._add_context(out, sp.ref, text[sp.start : sp.end], text, sp.start, sp.end)
+        return out
+
+    def mask_secrets(self, text: str) -> str:
+        """``text`` for the local model: secrets and PII values blanked, names kept."""
+        for sp in reversed(self.forward_spans(text)):
+            if sp.kind in (Kind.SECRET, Kind.PII):
+                text = text[: sp.start] + "****" + text[sp.end :]
+        return text
+
+    def release(self, norms: Iterable[str]) -> None:
+        """Let new unknown words through for this session. One that was sent under an alias
+        keeps it (D8), and so does every sensitive term."""
+        for norm in norms:
+            if norm not in self.terms:
+                self.learned_safe.add(norm)
+                self._unknown_memo[norm] = False
+                self._fwd_cache.clear()
 
     def learn_safe(self, text: str, replaced: list[Span]) -> None:
         """Words in model-written text outside replaced spans are known upstream."""

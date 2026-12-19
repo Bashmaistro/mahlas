@@ -499,6 +499,12 @@ anything reaches the proxy.
    **Documents** (`.md`, `.txt` and the like) tell what the whole project is, so they are only
    picked when the task or the request names them.
    **Never** (`[shadow] never`, glob patterns): files that do not enter the shadow, whoever asks.
+   **Words of the task** (`words.py`). A task is new text, so strict mode would replace its words
+   that the project never uses ("ardışık") and garble the sentence. Before anything is
+   transformed, the local model judges them with the classifier of the scan, and is asked which
+   words of the message name somebody or something. Only a confident "ordinary" that is not such a
+   name passes. Gazetteer names, words the scan has doubts about, words that already have an
+   alias, and everything when the model fails stay hidden. Answers are kept per project.
    **Background** sentences of the task (who, why, plans) are left out: the local model says yes
    or no per sentence, a sentence with a number, name, path or quote always stays, and the user
    sees what was left out. This hides what an app is for, not what the edited code does: Claude
