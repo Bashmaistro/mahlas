@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from mahlas.config import Config
 from mahlas.core.transform import Transformer
 from mahlas.discovery.vocabulary import get_vocabulary
 from mahlas.engine import build_transformer, state_dir
+from mahlas.proxy.anthropic.sse import serialize
+from mahlas.proxy.anthropic.stream import SSEReverser
+from mahlas.proxy.anthropic.walk import reverse_message
 from mahlas.shadow import needs
 from mahlas.shadow.parts import MAX_SHOWN, choose_parts, split_wants
 from mahlas.shadow.select import find_needed, select_files
@@ -18,15 +24,40 @@ from tests.unit.test_partial import TEXT, shadow
 from tests.unit.test_parts import Model
 
 
-def test_words_of_a_translation_are_not_hidden(tmp_path: Path) -> None:
-    cfg = Config()
-    assert cfg.policy.mode == "strict"
-    t, v = build_transformer(tmp_path, cfg)
-    text = "Plus que 3 jours avant ton objectif. Noch Tage bis zum Ziel. Kestrelon"
-    sent = t.forward(text)
+@pytest.mark.parametrize("step", [1, 7, 10_000])
+@pytest.mark.parametrize("stream", [True, False])
+def test_claude_gets_its_own_new_words_back(tmp_path: Path, stream: bool, step: int) -> None:
+    """In a shadow workspace tool calls pass unchanged, but their words are still learned. No
+    word list is involved: the words are from any language, or made up."""
+    vault = Vault(state_dir(tmp_path) / "vault.db")
+    vault.set_terms([("kestrelon", "Kestrelon", "sensitive", "product", "manifest", 9)])
+    vault.close()
+    t, v = build_transformer(tmp_path, Config())
+    alias = t.forward("Kestrelon")
+    text = f'avant ton objectif, päivää, flurbit\n"{alias}"'
+    assert "flurbit" not in t.forward("flurbit of the user") or not t.strict
+    t, v2 = build_transformer(tmp_path, Config())
+    call = {"type": "tool_use", "id": "t1", "name": "Edit", "input": {"new_string": text}}
+    if stream:
+        r = SSEReverser(t)
+        r.reverse_tools = False
+        raw = json.dumps(call["input"])
+        events: list[dict[str, Any]] = [
+            {"type": "content_block_start", "index": 0, "content_block": {**call, "input": {}}}
+        ]
+        for k in range(0, len(raw), step):
+            delta = {"type": "input_json_delta", "partial_json": raw[k : k + step]}
+            events.append({"type": "content_block_delta", "index": 0, "delta": delta})
+        events.append({"type": "content_block_stop", "index": 0})
+        data = b"".join(serialize(e["type"], e) for e in events)
+        assert r.feed(data) == data  # passed on byte for byte
+    else:
+        msg = {"type": "message", "content": [call]}
+        assert reverse_message(msg, t.reverse, tools=False) == msg
+    assert t.forward(text) == text
+    assert "Kestrelon" not in t.forward("Kestrelon")  # a known name is never learned as safe
     v.close()
-    assert sent.startswith("Plus que 3 jours avant ton objectif. Noch Tage bis zum Ziel. ")
-    assert "Kestrelon" not in sent and t.reverse(sent) == text
+    v2.close()
 
 
 def test_a_project_name_that_is_a_foreign_word_stays_hidden(tmp_path: Path) -> None:

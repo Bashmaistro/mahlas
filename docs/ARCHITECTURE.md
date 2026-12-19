@@ -186,7 +186,7 @@ Once a secret or PII value is known it is replaced **anywhere** it appears, cont
 1. **Collect spans**, priority secret > structured PII > sensitive term > unknown term:
    - structured detectors (regex), then
    - the term automaton (pyahocorasick over case-folded keys, filtered by match mode), then
-   - the unknown-term pass: split into sub-words and check each against the SAFE and SENSITIVE sets. In `strict` mode, unknown sub-words become UNKNOWN-pseudonymized and are queued for the LLM worker. A word the scan did not decide on is also SAFE when it is common in fr, de, es, pt, it or nl (Zipf 3.5 or more): translated UI texts are normal content.
+   - the unknown-term pass: split into sub-words and check each against the SAFE and SENSITIVE sets. In `strict` mode, unknown sub-words become UNKNOWN-pseudonymized and are queued for the LLM worker. A word the model wrote itself is known upstream, so it is learned SAFE for the session, also from tool calls that pass unchanged in a shadow workspace. No word list is needed for that.
 2. **Resolve overlaps**: keep higher priority, then the longer span.
 3. **Rewrite**, left to right, touching only those spans.
 4. A replacement changes its neighbours, which can make an adjacent boundary-mode term a real sub-word. Re-scan the kept segments for terms until stable.

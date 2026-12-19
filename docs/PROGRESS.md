@@ -332,6 +332,8 @@ task found these faults, all fixed with tests (`test_run_findings.py`):
   At most 5 pieces per file now; Claude asks for more.
 - `100` was hidden as a name by the free-text pass, and common words of other languages were hidden
   too: Claude's own French line came back changed, and repairing it broke the line.
+  First fixed with a list of common foreign words, which hid the cause: in a shadow workspace the
+  words of tool calls were not learned. They are now, and that list is out of the request path.
 - Claude asked for a hidden part in its answer, not in the file, and the run ended with no change.
   Both places are read now.
 - With another GPU program running, 3 parallel slots made the model about 5 times slower than 1

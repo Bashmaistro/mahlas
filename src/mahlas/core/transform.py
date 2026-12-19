@@ -457,6 +457,12 @@ class Transformer:
                 self.learned_safe.add(norm)
                 self._unknown_memo[norm] = False
 
+    def learn(self, text: str) -> str:
+        """Learn from model-written text that is passed on as it is. Returns ``text``."""
+        if self.strict and text:
+            self.learn_safe(text, self._reverse_spans(text))
+        return text
+
     # ------------------------------------------------------------ forward
 
     def _term_spans(self, text: str, folded: str) -> Iterable[tuple[int, int, str]]:

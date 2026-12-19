@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 from typing import Any
 
 from mahlas.core.jsonstream import JsonStreamReverser
@@ -24,7 +26,15 @@ class _Pass:
     pass
 
 
-_Block = _Text | _Tool | _Pass
+class _Learn:
+    """A tool call that passes unchanged. Its words are known upstream, so they are learned:
+    otherwise a word Claude invented comes back to it as an alias."""
+
+    def __init__(self) -> None:
+        self.raw: list[str] = []
+
+
+_Block = _Text | _Tool | _Pass | _Learn
 
 
 def _delta_event(index: int, delta: dict[str, str]) -> bytes:
@@ -83,7 +93,8 @@ class SSEReverser:
             if isinstance(block.get("text"), str) and block["text"]:
                 block["text"] = r.feed(block["text"])
         elif btype in ("tool_use", "server_tool_use") and not self.reverse_tools:
-            self.blocks[idx] = _Pass()
+            self.blocks[idx] = _Learn()
+            deep_all(block.get("input"), self.t.learn)
             return ev.raw
         elif btype in ("tool_use", "server_tool_use"):
             self.blocks[idx] = _Tool(self.t)
@@ -112,6 +123,8 @@ class SSEReverser:
             if not out:
                 return b""
             return serialize(ev.name, {**data, "delta": {**delta, "partial_json": out}})
+        if isinstance(state, _Learn) and dtype == "input_json_delta":
+            state.raw.append(str(delta.get("partial_json", "")))
         return ev.raw  # thinking, signature, citations deltas
 
     def _stop(self, ev: Event, data: dict[str, Any]) -> bytes:
@@ -133,4 +146,8 @@ class SSEReverser:
             tail = state.json.close()
             if tail:
                 out = _delta_event(idx, {"type": "input_json_delta", "partial_json": tail})
+        elif isinstance(state, _Learn) and state.raw:
+            # A truncated call: nothing is learned, so more is hidden, not less.
+            with contextlib.suppress(ValueError):
+                deep_all(json.loads("".join(state.raw)), self.t.learn)
         return out + ev.raw

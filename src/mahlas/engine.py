@@ -44,7 +44,7 @@ def build_transformer(root: Path, cfg: Config) -> tuple[Transformer, Vault]:
         substring_min_len=cfg.policy.substring_min_len,
         min_term_len=cfg.policy.min_term_len,
         strict=strict,
-        is_safe_word=vocab.is_ordinary,
+        is_safe_word=vocab.is_safe,
         in_real_word=part_of_word([n for n, *_ in vault.terms()]),
     )
     vault.load_into(t)

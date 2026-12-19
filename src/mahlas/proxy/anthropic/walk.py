@@ -204,6 +204,7 @@ def reverse_block(b: JSON, fn: Fn, *, tools: bool = True) -> JSON:
             b["text"] = fn(b["text"])
         return b
     if typ in ("tool_use", "server_tool_use") and not tools:
+        deep_all(b.get("input"), fn)  # only to learn the words Claude wrote (§4.5)
         return b  # shadow workspace: the names already match the files on disk
     if typ in ("tool_use", "server_tool_use"):
         if isinstance(b.get("name"), str):

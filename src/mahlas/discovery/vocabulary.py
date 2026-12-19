@@ -154,8 +154,8 @@ class Vocabulary:
         return not self.is_name(norm) and self.is_word(norm)
 
     def is_ordinary(self, norm: str) -> bool:
-        """``is_safe``, or a common word of another language: UI texts are translated. Only for
-        words the scan did not decide on, so a project name that is such a word stays hidden."""
+        """``is_safe``, or a common word of another language: UI texts are translated. Only
+        used by the scan, to not take such a word for a name that a small model found."""
         return self.is_safe(norm) or (not self.is_name(norm) and norm in _foreign_words())
 
     def zipf(self, norm: str) -> float:
