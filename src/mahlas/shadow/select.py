@@ -20,25 +20,41 @@ SYMBOL = re.compile(
     re.M,
 )
 BATCH_CHARS = 9000
-SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "files": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"path": {"type": "string"}, "reason": {"type": "string"}},
-                "required": ["path", "reason"],
-            },
-        }
-    },
-    "required": ["files"],
-}
+MAX_TOKENS = 2000
+
+
+def schema_for(paths: list[str], max_files: int) -> dict[str, Any]:
+    """Only paths of this list can be written: a small model otherwise names files that do not
+    exist (yet), and the real ones are lost."""
+    item = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "enum": paths},
+            "reason": {"type": "string", "maxLength": 120},
+        },
+        "required": ["path", "reason"],
+    }
+    return {
+        "type": "object",
+        "properties": {"files": {"type": "array", "items": item, "maxItems": max_files}},
+        "required": ["files"],
+    }
+
+
 SYSTEM = (
     "You choose which files of a software project a coding task needs. You get the task and a "
     "list of files with their size and the names defined in them. Return only paths from the "
     "list, as few as the task allows (the files to change plus the ones they directly depend on "
-    "or are tested by). Do not guess paths."
+    "or are tested by). The list is one part of the project: an empty answer is right when nothing "
+    "in it is needed. Files the task will create are not in the list, leave them out. When the "
+    "task changes one of several parallel files (one per language, platform or variant), return "
+    "all of them."
+)
+
+
+NARROW = (
+    "You get a coding task and candidate files. For each file id answer true when the task must "
+    "change that file, or cannot be done without reading it. Answer false for all others."
 )
 
 
@@ -78,13 +94,15 @@ def _batches(lines: list[str]) -> list[list[str]]:
     return out
 
 
-async def _ask(backend: LLMBackend, task: str, lines: list[str], known: set[str]) -> Selection:
+async def _ask(
+    backend: LLMBackend, task: str, lines: list[str], known: list[str], max_files: int
+) -> Selection:
     user = f"Task:\n{task}\n\nFiles:\n" + "\n".join(lines)
     try:
         raw = await backend.complete_json(
             [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
-            SCHEMA,
-            max_tokens=700,
+            schema_for(known, max_files),
+            max_tokens=MAX_TOKENS,
         )
     except Exception as e:  # any backend failure stops the task
         raise SelectionError(f"local model failed: {type(e).__name__}") from e
@@ -98,23 +116,49 @@ async def _ask(backend: LLMBackend, task: str, lines: list[str], known: set[str]
     return sel
 
 
+async def _narrow(
+    backend: LLMBackend, task: str, chosen: Selection, lines: dict[str, str]
+) -> Selection:
+    """Too many candidates: one yes/no per file. The schema requires an answer for each, so a
+    small model cannot lose a file by forgetting it."""
+    ids = {f"f{i}": p for i, p in enumerate(chosen.paths)}
+    schema = {
+        "type": "object",
+        "properties": {k: {"type": "boolean"} for k in ids},
+        "required": list(ids),
+    }
+    listing = "\n".join(f"{k}: {lines[p]}" for k, p in ids.items())
+    try:
+        raw = await backend.complete_json(
+            [
+                {"role": "system", "content": NARROW},
+                {"role": "user", "content": f"Task:\n{task}\n\nFiles:\n{listing}"},
+            ],
+            schema,
+            max_tokens=MAX_TOKENS,
+        )
+    except Exception as e:  # any backend failure stops the task
+        raise SelectionError(f"local model failed: {type(e).__name__}") from e
+    keep = [p for k, p in ids.items() if isinstance(raw, dict) and raw.get(k) is True]
+    return Selection(keep, {p: chosen.reasons[p] for p in keep})
+
+
 async def select_files(
     backend: LLMBackend, task: str, root: Path, files: list[str], *, max_files: int = 12
 ) -> Selection:
     lines = {rel: index_line(root, rel) for rel in files}
-    known = set(files)
     chosen = Selection([])
     for batch in _batches(list(lines.values())):
         rels = [next(r for r, ln in lines.items() if ln == line) for line in batch]
-        got = await _ask(backend, task, batch, set(rels))
+        got = await _ask(backend, task, batch, rels, max_files)
         for p in got.paths:
             if p not in chosen.paths:
                 chosen.paths.append(p)
                 chosen.reasons[p] = got.reasons[p]
     if not chosen.paths:
         raise SelectionError("the local model chose no usable file")
-    if len(chosen.paths) > max_files and len(_batches(list(lines.values()))) > 1:
-        chosen = await _ask(backend, task, [lines[p] for p in chosen.paths], known)
+    if len(chosen.paths) > max_files:
+        chosen = await _narrow(backend, task, chosen, lines)
         if not chosen.paths:
             raise SelectionError("the local model chose no usable file")
     chosen.paths = chosen.paths[:max_files]

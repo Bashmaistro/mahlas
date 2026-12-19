@@ -177,9 +177,16 @@ def test_selection_fails_closed_without_a_usable_answer(proj: Path) -> None:
 
 
 def test_selection_is_capped(proj: Path) -> None:
-    m = FakeModel([{"files": [{"path": p, "reason": ""} for p in REAL]}])
+    m = FakeModel([{"files": [{"path": p, "reason": ""} for p in REAL]},
+                   {f"f{i}": True for i in range(len(REAL))}])  # fmt: skip
     sel = asyncio.run(select_files(m, "everything", proj, list(REAL), max_files=2))
     assert len(sel.paths) == 2
+
+
+def test_too_many_candidates_are_narrowed_with_one_answer_per_file(proj: Path) -> None:
+    m = FakeModel([{"files": [{"path": p, "reason": ""} for p in REAL]}, {"f1": True}])
+    sel = asyncio.run(select_files(m, "everything", proj, list(REAL), max_files=2))
+    assert sel.paths == [list(REAL)[1]]
 
 
 # ------------------------------------------------- proxy: tool calls stay as the model wrote them
@@ -314,3 +321,11 @@ def test_model_trouble_falls_back_to_the_users_words() -> None:
             write_brief(FakeModel([answer]), [Turn("a", "b")], "do it again, 3 times")
         )
         assert got == "do it again, 3 times"
+
+
+def test_the_model_can_only_name_listed_files() -> None:
+    from mahlas.shadow.select import schema_for
+
+    files = schema_for(["a.py", "b.py"], 5)["properties"]["files"]
+    assert files["items"]["properties"]["path"]["enum"] == ["a.py", "b.py"]
+    assert files["maxItems"] == 5
