@@ -508,8 +508,8 @@ class App(tk.Tk):
     def _run_claude(
         self, task: str, cwd: Path, url: str | None, session: str | None, *,
         edits: bool, shell: bool = True,
-    ) -> str | None:  # fmt: skip
-        """One headless run. Returns its session id."""
+    ) -> tuple[str | None, str]:  # fmt: skip
+        """One headless run. Returns its session id and Claude's texts."""
         assert self.claude is not None
         proc = subprocess.Popen(
             build_command(self.claude, resume=session, allow_edits=edits, shell=shell),
@@ -519,12 +519,15 @@ class App(tk.Tk):
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.write(task)
         proc.stdin.close()
+        texts: list[str] = []
         for line in proc.stdout:
             for item in parse_line(line):
                 session = item.session_id or session
+                if item.kind == "text":
+                    texts.append(item.text)
                 self.events.put(("item", item))
         proc.wait()
-        return session
+        return session, "\n".join(texts)
 
     def _run_in_shadow(self, task: str, project: Path, shadow: Any, url: str | None) -> None:
         """Claude works in the shadow; files it finds missing are added and it goes on."""
@@ -535,8 +538,10 @@ class App(tk.Tk):
         session: str | None = None
         message = task + needs.NOTE
         for _ in range(needs.MAX_ROUNDS + 1):
-            session = self._run_claude(message, shadow.work, url, session, edits=True, shell=False)
-            wanted = needs.take(shadow, t)
+            session, reply = self._run_claude(
+                message, shadow.work, url, session, edits=True, shell=False
+            )
+            wanted = needs.take(shadow, t, reply)
             if not wanted:
                 return
             self.events.put(("status", "Claude eksik dosya istedi, yerel model arıyor..."))

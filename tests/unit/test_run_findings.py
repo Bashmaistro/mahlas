@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from mahlas.config import Config
+from mahlas.core.transform import Transformer
 from mahlas.discovery.vocabulary import get_vocabulary
 from mahlas.engine import build_transformer, state_dir
-from mahlas.shadow.parts import MAX_SHOWN, choose_parts
+from mahlas.shadow import needs
+from mahlas.shadow.parts import MAX_SHOWN, choose_parts, split_wants
 from mahlas.shadow.select import find_needed, select_files
 from mahlas.vault.store import Vault
-from tests.unit.test_partial import TEXT
+from tests.unit.test_partial import TEXT, shadow
 from tests.unit.test_parts import Model
 
 
@@ -64,3 +66,15 @@ def test_a_model_that_wants_everything_gets_a_few_pieces() -> None:
     got = asyncio.run(choose_parts(Model(yes), "change step4_3", "a.ts", text))
     assert got and 1 < len(got) <= MAX_SHOWN
     assert any("step4_3" in "\n".join(text.split("\n")[a:b]) for a, b in got)
+
+
+def test_a_part_asked_for_only_in_the_answer_is_found(tmp_path: Path, t: Transformer) -> None:
+    sh, _ = shadow(tmp_path, t)
+    number = next(iter(sh.hidden_parts("a.ts")))
+    reply = f"I need more:\n- `a.ts: part {number}`: the list.\nPart 99 of a.ts is not needed."
+    wanted = needs.take(sh, t, reply)
+    assert wanted == [f"a.ts: part {number}"]
+    assert split_wants(wanted, sh) == ([("a.ts", number, None)], [])
+    (sh.work / needs.FILE).write_text(f"b.ts\na.ts: part {number}\n", encoding="utf-8")
+    assert needs.take(sh, t, reply) == ["b.ts", f"a.ts: part {number}"]
+    assert needs.take(sh, t, "All done, see a.ts. It has three parts.") == []

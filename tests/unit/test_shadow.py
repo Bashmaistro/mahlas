@@ -377,11 +377,11 @@ def test_claude_continues_after_asking_for_files(proj: Path, t: Transformer) -> 
 
     def run(
         msg: str, cwd: Path, url: Any, session: str | None, *, edits: bool, shell: bool = True
-    ) -> str:
+    ) -> tuple[str, str]:
         runs.append((msg, session, shell))
         if len(runs) == 1:
             (sh.work / needs.FILE).write_text("globex_billing.py", encoding="utf-8")
-        return "s1"
+        return "s1", ""
 
     def add(project: Path, shadow: Any, tr: Any, wanted: list[str]) -> tuple[list[str], list[str]]:
         shadow.add_files(tr, wanted)
