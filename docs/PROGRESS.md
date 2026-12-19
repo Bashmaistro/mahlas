@@ -353,6 +353,9 @@ checks, checked against a reference and 8 broken versions of it), one run per ar
   The classifier alone released a name with a meaning; with the second question ("which words name
   somebody") it released 0 of 16 hidden names and 49 of 51 ordinary words in 12 messages it was
   not tuned on, about 2 s per message.
+- Same task again with that fix, verdicts of the first run deleted: the task text arrived word for
+  word, 34/34, Claude's own tests pass too, 130 s, no real name in 9 requests. This confirms the
+  repair; it is not an independent test.
 - With comments hidden, Claude does not see how the project documents its code and writes fewer
   doc comments itself.
 
