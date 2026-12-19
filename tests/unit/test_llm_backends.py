@@ -101,7 +101,11 @@ async def test_ollama_native_sends_schema() -> None:
     assert await b.complete_json(MSGS, {"type": "object", "title": "T"}, max_tokens=5) == {"x": 1}
     sent = json.loads(route.calls.last.request.content)
     assert sent["format"] == {"type": "object", "title": "T"}
-    assert sent["stream"] is False and sent["options"] == {"temperature": 0, "num_predict": 5}
+    assert sent["stream"] is False and sent["options"] == {
+        "temperature": 0,
+        "num_predict": 5,
+        "num_ctx": 32768,  # the default cuts a full batch
+    }
 
 
 @respx.mock

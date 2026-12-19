@@ -8,6 +8,8 @@ import httpx
 
 from mahlas.llm.backend import LLMError, Msg, repair_json
 
+NUM_CTX = 32768
+
 
 class OllamaBackend:
     name = "ollama"
@@ -33,7 +35,12 @@ class OllamaBackend:
             "stream": False,
             "think": False,  # thinking models would eat num_predict and truncate the JSON
             "format": schema,
-            "options": {"temperature": 0, "num_predict": max_tokens},
+            "options": {
+                "temperature": 0,
+                "num_predict": max_tokens,
+                # Ollama's default (4096 on a 12 GB card) cuts or rejects a full batch.
+                "num_ctx": NUM_CTX,
+            },
         }
         try:
             r = await self._client.post("/api/chat", json=body)

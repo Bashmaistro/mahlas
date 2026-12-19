@@ -125,3 +125,28 @@ def test_parse_remote() -> None:
         "git.corp.net",
         ["team", "sub", "repo"],
     )
+
+
+def test_embedded_base64_is_not_a_source_of_terms(repo: Path) -> None:
+    """An image inlined in an SVG is one huge line of random letters: no terms, no long wait."""
+    import base64
+    import random
+    import time
+
+    blob = base64.b64encode(random.Random(1).randbytes(700_000)).decode()
+    svg = f'<svg id="kestrelon"><image href="data:image/png;base64,{blob}"/></svg>'
+    scan, _ = scanner(repo)
+    t0 = time.monotonic()
+    terms, ctx, _ = scan.scan_text("a.svg", svg)
+    assert time.monotonic() - t0 < 5
+    assert "kestrelon" in terms  # the text around the blob still counts
+    assert len(terms) < 10
+    assert all(len(snippet) <= 200 for _, _, snippet in ctx)
+
+
+def test_dependency_lock_files_are_skipped(repo: Path) -> None:
+    """Checksums in lock files look like thousands of unknown words."""
+    (repo / "package-lock.json").write_text('{"integrity": "sha512-kestrelonQzv=="}', "utf-8")
+    git(repo, "add", "-A")
+    scan, _ = scanner(repo)
+    assert "kestrelon" not in {d.norm[:9] for d in scan.run().decisions}

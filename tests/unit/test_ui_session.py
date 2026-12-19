@@ -59,3 +59,9 @@ def test_inspect_strings_survive_a_schema_property_named_type() -> None:
     node = {"properties": {"type": {"type": "string", "description": "kind"}},
             "t": {"type": "thinking", "thinking": "hidden"}}  # fmt: skip
     assert [s for _, s in strings(node)] == ["string", "kind"]
+
+
+def test_no_shell_in_a_shadow_workspace() -> None:
+    cmd = build_command("claude", allow_edits=True, shell=False)
+    assert cmd[cmd.index("--disallowedTools") + 1 :] == ["Bash", "PowerShell"]
+    assert "--disallowedTools" not in build_command("claude", allow_edits=True)

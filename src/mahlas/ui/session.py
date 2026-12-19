@@ -29,11 +29,18 @@ class Item:
 
 
 def build_command(
-    claude: str, *, model: str = "sonnet", resume: str | None = None, allow_edits: bool = False
+    claude: str,
+    *,
+    model: str = "sonnet",
+    resume: str | None = None,
+    allow_edits: bool = False,
+    shell: bool = True,
 ) -> list[str]:
     cmd = [claude, "-p", "--output-format", "stream-json", "--verbose", "--model", model]
     if allow_edits:
         cmd += ["--permission-mode", "acceptEdits"]
+        if not shell:  # a shadow workspace: a command could reach the real files
+            cmd += ["--disallowedTools", "Bash", "PowerShell"]
     else:
         cmd += ["--allowedTools", *READ_ONLY_TOOLS, "--disallowedTools", *WRITE_TOOLS]
     if resume:

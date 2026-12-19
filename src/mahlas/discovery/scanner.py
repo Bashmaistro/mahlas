@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -29,10 +30,17 @@ from mahlas.vault.termsfile import PUBLIC_SUFFIX_LABELS, TermsFile
 
 MAX_FILE_BYTES = 2_000_000
 SNIPPET_CHARS = 200
+# Embedded data (an image inlined as base64), not words: no name is this long without a break.
+# The request path does not use this, it still looks at every character.
+DATA_BLOB = re.compile(r"[A-Za-z0-9+/=]{300,}")
 BINARY_EXT = frozenset(
     ".png .jpg .jpeg .gif .bmp .ico .webp .pdf .zip .gz .tgz .bz2 .xz .7z .rar .jar .war "
     ".class .dll .exe .so .dylib .o .a .pyc .woff .woff2 .ttf .otf .eot .mp3 .mp4 .mov "
     ".avi .wav .sqlite .db .bin .pack .idx .lock".split()
+)
+# Public package names and checksums; `*.lock` is covered above.
+LOCK_FILES = frozenset(
+    {"package-lock.json", "npm-shrinkwrap.json", "packages.lock.json", "pnpm-lock.yaml"}
 )
 NAMESPACE_STOP = frozenset(
     {"com", "org", "net", "io", "main", "app", "src", "lib", "test", "tests"}
@@ -120,7 +128,8 @@ class Scanner:
         counts: dict[str, int] = {}
         surfaces: dict[str, dict[str, int]] = {}
         contexts: dict[str, tuple[int, str]] = {}
-        for line_no, line in enumerate(text.splitlines(), 1):
+        for line_no, raw in enumerate(text.splitlines(), 1):
+            line = DATA_BLOB.sub(" ", raw)
             for s, e in iter_subwords(line):
                 if is_hex_literal(line, s, e):
                     continue
@@ -154,7 +163,8 @@ class Scanner:
         for rel in paths:
             report.files_seen += 1
             full = self.root / rel
-            if full.suffix.lower() in BINARY_EXT or not full.is_file():
+            skip = full.suffix.lower() in BINARY_EXT or full.name.lower() in LOCK_FILES
+            if skip or not full.is_file():
                 report.files_skipped += 1
                 continue
             try:

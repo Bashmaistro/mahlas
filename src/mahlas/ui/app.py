@@ -504,6 +504,7 @@ class App(tk.Tk):
                     self.claude,
                     resume=None if use_shadow else session,
                     allow_edits=self.edits.get() or use_shadow,
+                    shell=not use_shadow,
                 ),
                 cwd=shadow.work if use_shadow else project,
                 env=child_env(default_env(), url), stdin=subprocess.PIPE,
