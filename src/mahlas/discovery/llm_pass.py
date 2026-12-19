@@ -14,6 +14,7 @@ from pathlib import Path
 from mahlas.core.casing import fold
 from mahlas.core.split import subwords
 from mahlas.discovery.gitmeta import _git
+from mahlas.discovery.names import only_words
 from mahlas.discovery.scanner import Decision, Scanner, ScanReport
 from mahlas.discovery.suspects import SUSPECT, drop_public, find_suspects
 from mahlas.llm.backend import LLMBackend
@@ -35,6 +36,7 @@ class LLMPassReport:
     ner_terms: int = 0
     failed_batches: int = 0
     suspects: int = 0
+    name_words: int = 0
 
 
 def free_texts(root: Path, paths: list[str], limit: int = MAX_FREE_TEXTS) -> list[str]:
@@ -101,6 +103,20 @@ async def refine(
         if hit is not None and hit[0] and hit[2] >= threshold:
             d.decision, d.category, d.source = "sensitive", hit[1], "llm"
             out.to_sensitive += 1
+
+    # Names that the project only uses as ordinary words ("deniz", "rose").
+    named = {d.norm: d for d in report.decisions if d.source == "gazetteer"}
+    if named:
+        words = await only_words(
+            classifier.backend, scanner.texts(report.paths), set(named), scanner.vocab.is_name
+        )
+        for norm in words:
+            named[norm].decision, named[norm].category, named[norm].source = (
+                "safe",
+                "generic",
+                "llm",
+            )
+        out.name_words = len(words)
 
     by_norm = {d.norm: d for d in report.decisions}
     for d in unknown:

@@ -338,6 +338,11 @@ task found these faults, all fixed with tests (`test_run_findings.py`):
   Both places are read now.
 - With another GPU program running, 3 parallel slots made the model about 5 times slower than 1
   slot (7 against 33 tokens/s). `concurrency` is a setting; it is not chosen automatically.
+- The hand-written list of names that are also words is gone (`discovery/names.py`): the local model
+  decides per project, from the lines, during the scan. In a real project it released only true
+  words and kept a surname hidden that the list had always let through. Asking about many names in
+  one yes/no batch did not work at all (blocks of equal answers); one name with its lines does.
+  Without a local model all these names stay hidden, so readability is worse there.
 
 Open:
 - The four runs were on the same task, and fixes were made between them. The last one is not an

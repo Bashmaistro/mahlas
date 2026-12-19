@@ -377,6 +377,11 @@ A compound written in comments, UI texts or docs that is never an identifier in 
 likely a product or feature: it is hidden, unless the local model knows it as a public name. The
 user confirms guessed names in the window (*Adlar…*); the choices go to `terms.yaml` and win.
 
+**Names that are also words** (`names.py`): *Deniz* / "sea", *Rose*. Every gazetteer name is hidden.
+During the scan the local model can release one, only if it says "word" for every line shown (12 at
+most, capitalized uses first) and can also name an everyday meaning. `@name`, `Name's`-like suffixes
+and a neighbouring name are taken as a person without asking. No model or no clear answer: hidden.
+
 ## 9. Local LLM layer (optional, any model)
 
 ### 9.1 Backends

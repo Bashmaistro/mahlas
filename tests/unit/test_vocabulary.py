@@ -39,9 +39,11 @@ def test_not_safe(v: Vocabulary, word: str) -> None:
     assert not v.is_safe(word)
 
 
-def test_names_beat_frequency_but_ambiguous_words_stay_words(v: Vocabulary) -> None:
+def test_names_beat_frequency_also_when_they_are_words(v: Vocabulary) -> None:
     assert v.is_word("ahmet") and v.is_name("ahmet") and not v.is_safe("ahmet")
-    assert v.is_safe("deniz") and v.is_safe("mark")
+    # Only a scan with the local model can release one (test_name_words.py).
+    assert v.is_word("deniz") and not v.is_safe("deniz")
+    assert v.is_safe("mark")
 
 
 def test_ascii_fold() -> None:
