@@ -466,6 +466,10 @@ class Transformer:
                 text = text[: sp.start] + "****" + text[sp.end :]
         return text
 
+    def is_decided(self, norm: str) -> bool:
+        """A term, or a word that is marked safe or that the model upstream wrote itself."""
+        return norm in self.terms or norm in self.safe or norm in self.learned_safe
+
     def release(self, norms: Iterable[str]) -> None:
         """Let new unknown words through for this session. One that was sent under an alias
         keeps it (D8), and so does every sensitive term."""

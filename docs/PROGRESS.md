@@ -360,8 +360,12 @@ checks, checked against a reference and 8 broken versions of it), one run per ar
   doc comments itself.
 
 Open:
-- A name that is in the dictionary and unknown to the project ("turna", "marigold" as a codename in
-  a message) is sent as it is. The new question finds most of them, but is not used to hide words yet.
+- Dictionary words used as a name in a message ("turna projesi") are hidden now, but not all: in 20
+  messages it was not tuned on, 13 of 15 were hidden, 2 were sent ("copper tenant", "mercan
+  ortamı"), and none of 190 other words was hidden by this step. One model, one run.
+- If the project uses the word as an ordinary one, the scan's decision stands and it is sent.
+- Gazetteer names in their everyday sense ("green badge", "nehir") are still hidden in a message when
+  the project does not contain them: only the scan asks whether a name is just a word.
 - The four runs were on the same task, and fixes were made between them. The last one is not an
   independent test.
 - Claude still understands what the edited feature does. That cannot be hidden from whoever edits it.

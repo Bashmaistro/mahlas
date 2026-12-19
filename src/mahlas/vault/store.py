@@ -264,6 +264,16 @@ class Vault:
             return list(self.db.execute(q + " WHERE decision = ? ORDER BY count DESC", (decision,)))
         return list(self.db.execute(q + " ORDER BY count DESC"))
 
+    def add_decision(
+        self, norm: str, surface: str, decision: str, category: str, source: str
+    ) -> None:
+        """A term found outside the scan. The next scan replaces it."""
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO term VALUES (?, ?, ?, ?, ?, 1, ?)",
+                (norm, surface, decision, category, source, time.time()),
+            )
+
     def set_decision(self, norm: str, decision: str, category: str, source: str) -> None:
         with self.db:
             self.db.execute(

@@ -447,7 +447,7 @@ class App(tk.Tk):
         from mahlas.shadow.brief import drop_background, write_brief
         from mahlas.shadow.parts import parts_of
         from mahlas.shadow.select import SelectionError, select_files
-        from mahlas.shadow.words import release_words
+        from mahlas.shadow.words import settle_words
         from mahlas.shadow.workspace import Shadow, build_shadow, neutral_dest
 
         cfg = Config.load(project / "mahlas.toml")
@@ -465,7 +465,7 @@ class App(tk.Tk):
             try:
                 # First: a word of the task that also occurs in a file must not get an alias.
                 self.events.put(("status", "Yerel model görevdeki kelimelere bakıyor..."))
-                await release_words(backend, t, project, prompt, cfg)
+                names = await settle_words(backend, t, project, prompt, cfg)
                 self.events.put(("status", "Yerel model gerekli dosyaları seçiyor..."))
                 try:
                     sel = await select_files(backend, ask, project, files)
@@ -495,7 +495,12 @@ class App(tk.Tk):
                         note = f"Claude'a gönderilmeyen cümleler:\n  {out}\n"
                         self.events.put(("item", Item("text", note)))
                 if task != prompt:  # the brief may have words of its own
-                    await release_words(backend, t, project, task, cfg)
+                    names += await settle_words(backend, t, project, task, cfg)
+                if names:
+                    note = (
+                        f"Ad sayılıp gizlendi: {', '.join(names)}. Yanlışsa 'Adlar…'dan kaldır.\n"
+                    )
+                    self.events.put(("item", Item("note", note)))
                 return sel, task
             finally:
                 await backend.aclose()

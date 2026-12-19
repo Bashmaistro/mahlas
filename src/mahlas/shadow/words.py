@@ -6,6 +6,10 @@ a made-up word in their place. So, before anything is sent, the local model judg
 classifier of the scan. It is good at words but lets through names that have a meaning
 ("havuzbaşı"), so the model is also asked which words of the message name somebody or something;
 those stay hidden. No model, no answer or a doubtful one: the word stays hidden.
+
+The other way round, a word of the dictionary can be a codename ("turna projesi"). The names the
+model finds include generic words ("projesi", "customer"), so each one is checked twice: is the
+word itself about software or business, and is it a name in this message. What remains is hidden.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from mahlas.config import Config
 from mahlas.core.casing import fold
 from mahlas.core.split import subwords
 from mahlas.core.transform import Transformer
-from mahlas.discovery.vocabulary import get_vocabulary
+from mahlas.discovery.vocabulary import ascii_fold, get_vocabulary
 from mahlas.engine import state_dir
 from mahlas.llm.backend import LLMBackend
 from mahlas.llm.classifier import Classifier, TermInput
@@ -43,6 +47,57 @@ SCHEMA: dict[str, Any] = {
     "required": ["names"],
 }
 
+FIELD = (
+    "You get one Turkish or English word, maybe with suffixes. Which field does it belong to?\n"
+    "work: words people use about software, computers, offices, trade, documents or tasks: "
+    "project, team, customer, server, page, module, report, button, payment, release, table, "
+    "core, search, update; proje, ekip, müşteri, sunucu, sayfa, sürüm, fatura, ayar.\n"
+    "other: animals, plants, weather, sky, food, stones, places, family names, first names, "
+    "history, myths, feelings, nature: eagle, oak, storm, river, saffron; kartal, çınar, "
+    "fırtına, ırmak, tepe."
+)
+KIND = (
+    "You get a message to a programmer and one word from it. Say what the word refers to in this "
+    "message (a few English words), then its kind.\n"
+    "name: what somebody or something is called: one particular person, company, customer, team, "
+    "project, product, version, server, place or branch. Often an ordinary word is used as such "
+    "a name.\n"
+    "word: its normal meaning, a kind of thing, an action, a feature, a role, or well-known "
+    "public software.\n"
+    "Examples: 'kartal projesi yavaş' kartal: the project called kartal, name; projesi: a "
+    "project, word. 'kartal simgesini büyüt' kartal: the bird, word. 'maple branch is broken' "
+    "maple: the branch called maple, name; branch: a git branch, word. 'ask winter' winter: "
+    "somebody called winter, name. 'çınar sürümü çıktı' çınar: the version called çınar, name. "
+    "'müşteri servisi yavaş' müşteri: customers, word; servisi: a service, word. 'sayfa modülü' "
+    "sayfa: pages, word. 'React sayfası' React: public software, word."
+)
+
+
+async def _choice(
+    backend: LLMBackend, system: str, user: str, key: str, options: list[str], *, why: str = ""
+) -> str:
+    """One of ``options``, or "" without a valid answer. ``why`` is a field written first."""
+    fields: dict[str, Any] = {why: {"type": "string", "maxLength": 50}} if why else {}
+    fields[key] = {"type": "string", "enum": options}
+    try:
+        raw = await backend.complete_json(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            {"type": "object", "properties": fields, "required": list(fields)},
+            max_tokens=60,
+        )
+    except Exception:
+        return ""
+    got = raw.get(key) if isinstance(raw, dict) else None
+    return got if got in options else ""
+
+
+async def _is_codename(backend: LLMBackend, message: str, word: str) -> bool:
+    """For a word the model listed as a name. Only a clear answer clears it."""
+    if await _choice(backend, FIELD, word, "field", ["work", "other"]) == "work":
+        return False
+    user = f"Message: {message}\nWord: {word}"
+    return await _choice(backend, KIND, user, "kind", ["name", "word"], why="refers_to") != "word"
+
 
 async def _named(backend: LLMBackend, text: str) -> set[str]:
     """Words of ``text`` that the model takes for names. Raises if it does not answer."""
@@ -56,45 +111,76 @@ async def _named(backend: LLMBackend, text: str) -> set[str]:
     return {fold(w) for x in raw["names"] for w in [str(x), *subwords(str(x))]}
 
 
-async def release_words(
+async def settle_words(
     backend: LLMBackend, t: Transformer, root: Path, text: str, cfg: Config
 ) -> list[str]:
-    """Lets the ordinary words of ``text`` through. Returns them. Must run before ``text`` or
+    """Decides about the words of ``text`` that the project does not know: ordinary ones pass,
+    dictionary words used as a name are hidden. Returns the latter. Must run before ``text`` or
     anything built from it is transformed: a word that has an alias keeps it."""
-    found = t.new_unknown(text)
-    if not found:
+    if not t.strict:
         return []
     vocab = get_vocabulary(cfg.vocab.en_zipf, cfg.vocab.tr_zipf)
-    key = f"{backend.name}:{backend.model}"
+    message = t.mask_secrets(text)
+    try:
+        named: set[str] | None = await _named(backend, message)
+    except Exception:  # unknown words stay hidden
+        named = None
     vault = Vault(state_dir(root) / "vault.db")
     try:
-        doubted = {r[0] for r in vault.terms()}  # the scan read the project and did not say safe
-        found = {n: x for n, x in found.items() if n not in doubted and not vocab.is_name(n)}
-        verdicts = {n: (s, conf) for n, (s, _, conf) in vault.llm_verdicts(key).items()}
-        todo = [TermInput(surface, ctx) for n, (surface, ctx) in found.items() if n not in verdicts]
-        if todo:
-            random.Random(0).shuffle(todo)  # words of one sentence must not pull each other along
-            clf = Classifier(backend, batch_size=BATCH, concurrency=cfg.llm.concurrency)
-            try:
-                named = await _named(backend, t.mask_secrets(text))
-                new = await clf.classify_terms(todo)
-            except Exception:  # the words stay hidden
-                named, new = set(), {}
-            # A name is kept as a doubt, not a verdict: hidden now and in later sessions.
-            rows = [
-                (n, True, "other", 0.0)
-                if n in named
-                else (n, v.sensitive, v.category, v.confidence)
-                for n, v in new.items()
-            ]
-            vault.put_llm_verdicts(key, rows)
-            verdicts |= {n: (sens, conf) for n, sens, _, conf in rows}
+        decided = {r[0] for r in vault.terms()}  # the scan read the project; it wins
+        found = {
+            n: x
+            for n, x in t.new_unknown(text).items()
+            if n not in decided and not vocab.is_name(n)
+        }
+        t.release(await _ordinary(backend, vault, found, named, cfg))
+        hidden: list[str] = []
+        words = {fold(w): w for w in reversed(subwords(message))}
+        for n, w in sorted(words.items()):
+            if (
+                n in (named or ())
+                and len(n) >= t.min_term_len
+                and vocab.is_safe(n)
+                and ascii_fold(n) not in vocab.keywords
+                and n not in decided
+                and not t.is_decided(n)
+                and await _is_codename(backend, message, w)
+            ):
+                t.add_term(w, "codename", "boundary", source="llm")
+                vault.add_decision(n, w, "sensitive", "codename", "llm")
+                hidden.append(w)
     finally:
         vault.close()
-    ok = [
+    return hidden
+
+
+async def _ordinary(
+    backend: LLMBackend,
+    vault: Vault,
+    found: dict[str, tuple[str, list[str]]],
+    named: set[str] | None,
+    cfg: Config,
+) -> list[str]:
+    """The unknown words that are ordinary ones for sure."""
+    key = f"{backend.name}:{backend.model}"
+    verdicts = {n: (s, conf) for n, (s, _, conf) in vault.llm_verdicts(key).items()}
+    todo = [TermInput(surface, ctx) for n, (surface, ctx) in found.items() if n not in verdicts]
+    if todo and named is not None:
+        random.Random(0).shuffle(todo)  # words of one sentence must not pull each other along
+        clf = Classifier(backend, batch_size=BATCH, concurrency=cfg.llm.concurrency)
+        try:
+            new = await clf.classify_terms(todo)
+        except Exception:  # the words stay hidden
+            new = {}
+        # A name is kept as a doubt, not a verdict: hidden now and in later sessions.
+        rows = [
+            (n, True, "other", 0.0) if n in named else (n, v.sensitive, v.category, v.confidence)
+            for n, v in new.items()
+        ]
+        vault.put_llm_verdicts(key, rows)
+        verdicts |= {n: (sens, conf) for n, sens, _, conf in rows}
+    return [
         n
         for n in found
         if n in verdicts and not verdicts[n][0] and verdicts[n][1] >= cfg.llm.confidence_threshold
     ]
-    t.release(ok)
-    return [found[n][0] for n in ok]

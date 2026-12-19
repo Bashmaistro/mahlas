@@ -505,6 +505,11 @@ anything reaches the proxy.
    words of the message name somebody or something. Only a confident "ordinary" that is not such a
    name passes. Gazetteer names, words the scan has doubts about, words that already have an
    alias, and everything when the model fails stay hidden. Answers are kept per project.
+   The other way round, a dictionary word can be a codename ("turna projesi"). Each word that
+   the model listed as a name is asked about twice more: is the word itself about software or
+   business ("projesi", "customer"), and is it a name in this message. What remains becomes a
+   term (an unclear last answer hides it). The user sees which words, and can undo it in the
+   names window. A word that the scan or the user has decided about is left alone.
    **Background** sentences of the task (who, why, plans) are left out: the local model says yes
    or no per sentence, a sentence with a number, name, path or quote always stays, and the user
    sees what was left out. This hides what an app is for, not what the edited code does: Claude

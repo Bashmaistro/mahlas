@@ -11,7 +11,8 @@ import pytest
 from mahlas.config import Config
 from mahlas.core.transform import Transformer
 from mahlas.engine import build_transformer, state_dir
-from mahlas.shadow.words import release_words
+from mahlas.shadow.words import settle_words
+from mahlas.ui.names import decide, guessed
 from mahlas.vault.store import Vault
 
 TASK = "Kayıtlar ardışık bölümlere ayrılsın, zubrola tarafı etkilenmesin."
@@ -28,7 +29,9 @@ class Model:
         hide: tuple[str, ...] = (),
         unsure: tuple[str, ...] = (),
         names: list[str] | None = [],  # noqa: B006
+        kind: str | None = "name",
     ) -> None:
+        self.kind = kind
         self.hide, self.unsure, self.names = hide, unsure, names
         self.asked: list[str] = []
         self.seen = ""
@@ -37,6 +40,13 @@ class Model:
         self.seen += messages[-1]["content"]
         if "names" in schema["properties"]:
             return {"names": self.names}
+        if "field" in schema["properties"]:
+            word = messages[-1]["content"]
+            return {"field": "work" if word in ("müşterisi", "projesi") else "other"}
+        if "kind" in schema["properties"]:
+            if self.kind is None:
+                raise RuntimeError("down")
+            return {"refers_to": "x", "kind": self.kind}
         terms = [x["term"] for x in json.loads(messages[-1]["content"])]
         self.asked += terms
         return {
@@ -70,7 +80,7 @@ def project(tmp_path: Path, *rows: tuple[str, str, str, str, str, int]) -> Trans
 
 async def test_ordinary_words_reach_claude_and_names_do_not(tmp_path: Path) -> None:
     t = project(tmp_path)
-    await release_words(Model(hide=("zubrola",)), t, tmp_path, TASK, Config())
+    await settle_words(Model(hide=("zubrola",)), t, tmp_path, TASK, Config())
     sent = t.forward(TASK)
     assert sent.startswith("Kayıtlar ardışık bölümlere ayrılsın, ")
     assert sent.endswith(" tarafı etkilenmesin.")
@@ -88,16 +98,16 @@ async def test_ordinary_words_reach_claude_and_names_do_not(tmp_path: Path) -> N
 )
 async def test_no_clear_answer_keeps_them_hidden(tmp_path: Path, model: Model) -> None:
     t = project(tmp_path)
-    await release_words(model, t, tmp_path, TASK, Config())
+    await settle_words(model, t, tmp_path, TASK, Config())
     assert "ardışık" not in t.forward(TASK)
 
 
 async def test_a_name_with_a_meaning_stays_hidden_also_later(tmp_path: Path) -> None:
     text = "havuzbaşı müşterisi ardışık günler istiyor"
-    await release_words(Model(names=["havuzbaşı"]), project(tmp_path), tmp_path, text, Config())
+    await settle_words(Model(names=["havuzbaşı"]), project(tmp_path), tmp_path, text, Config())
     t, v = build_transformer(tmp_path, Config())  # the next session
     v.close()
-    await release_words(Model(), t, tmp_path, text, Config())
+    await settle_words(Model(), t, tmp_path, text, Config())
     sent = t.forward(text)
     assert "havuzbaşı" not in sent
     assert "ardışık" in sent
@@ -112,7 +122,7 @@ async def test_names_and_words_the_scan_doubted_are_not_asked(tmp_path: Path) ->
     )
     m = Model()
     text = "kestrelon ve zubrola için Gizem ardışık baksın"
-    await release_words(m, t, tmp_path, text, Config())
+    await settle_words(m, t, tmp_path, text, Config())
     assert "ardışık" in m.asked
     assert not {"kestrelon", "zubrola", "Gizem"} & set(m.asked)
     sent = t.forward(text)
@@ -124,7 +134,7 @@ async def test_a_word_already_sent_under_an_alias_keeps_it(tmp_path: Path) -> No
     t = project(tmp_path)
     before = t.forward(TASK)
     m = Model()
-    await release_words(m, t, tmp_path, TASK, Config())
+    await settle_words(m, t, tmp_path, TASK, Config())
     assert m.asked == []
     assert t.forward(TASK) == before
 
@@ -134,18 +144,18 @@ async def test_secrets_are_not_shown_to_the_model(tmp_path: Path) -> None:
     key = "AKIA" + "Q7ZP3MKD2XWV9RTB"
     m = Model()
     text = f"anahtar {key} ardışık kullanılsın"
-    await release_words(m, t, tmp_path, text, Config())
+    await settle_words(m, t, tmp_path, text, Config())
     assert "ardışık" in m.asked
     assert key not in m.seen
     assert key not in t.forward(text)
 
 
 async def test_a_word_is_asked_once_per_project(tmp_path: Path) -> None:
-    await release_words(Model(hide=("zubrola",)), project(tmp_path), tmp_path, TASK, Config())
+    await settle_words(Model(hide=("zubrola",)), project(tmp_path), tmp_path, TASK, Config())
     t, v = build_transformer(tmp_path, Config())
     v.close()
     m = Model()
-    await release_words(m, t, tmp_path, TASK, Config())
+    await settle_words(m, t, tmp_path, TASK, Config())
     assert m.asked == []
     sent = t.forward(TASK)
     assert "ardışık" in sent
@@ -155,5 +165,48 @@ async def test_a_word_is_asked_once_per_project(tmp_path: Path) -> None:
 async def test_balanced_mode_has_nothing_to_ask(tmp_path: Path) -> None:
     m = Model()
     t = Transformer(b"k" * 32, strict=False)
-    await release_words(m, t, tmp_path, TASK, Config())
+    await settle_words(m, t, tmp_path, TASK, Config())
     assert m.asked == []
+
+
+TURNA = "turna projesi yavaş, kuyruğu düzelt"
+
+
+@pytest.mark.parametrize("kind", ["name", None])
+async def test_a_dictionary_word_used_as_a_name_is_hidden(tmp_path: Path, kind: str | None) -> None:
+    """Also when the last question fails. The generic word next to it stays readable."""
+    t = project(tmp_path)
+    assert "turna" in t.forward(TURNA)  # the dictionary alone lets it through
+    m = Model(names=["turna projesi"], kind=kind)
+    assert await settle_words(m, t, tmp_path, TURNA, Config()) == ["turna"]
+    sent = t.forward(TURNA)
+    assert "turna" not in sent
+    assert "projesi yavaş" in sent
+    assert t.reverse(sent) == TURNA
+    later, v = build_transformer(tmp_path, Config())
+    v.close()
+    assert "turna" not in later.forward(TURNA)
+
+
+async def test_its_everyday_meaning_stays_readable(tmp_path: Path) -> None:
+    t = project(tmp_path)
+    m = Model(names=["turna"], kind="word")
+    assert await settle_words(m, t, tmp_path, "turna simgesini büyüt", Config()) == []
+    assert "turna" in t.forward("turna simgesini büyüt")
+
+
+async def test_the_user_and_the_scan_win_over_one_message(tmp_path: Path) -> None:
+    t = project(tmp_path, ("turna", "turna", "safe", "generic", "vocab-weak", 5))
+    assert await settle_words(Model(names=["turna"]), t, tmp_path, TURNA, Config()) == []
+    assert "turna" in t.forward(TURNA)
+
+
+async def test_a_wrong_guess_can_be_undone(tmp_path: Path) -> None:
+    t = project(tmp_path)
+    await settle_words(Model(names=["turna"]), t, tmp_path, TURNA, Config())
+    assert guessed(tmp_path) == [("turna", 1)]
+    decide(tmp_path, [], ["turna"])
+    t, v = build_transformer(tmp_path, Config())
+    v.close()
+    assert await settle_words(Model(names=["turna"]), t, tmp_path, TURNA, Config()) == []
+    assert "turna" in t.forward(TURNA)
