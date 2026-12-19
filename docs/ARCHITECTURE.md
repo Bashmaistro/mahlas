@@ -143,7 +143,10 @@ reverse and stream holdback (I2, I7) are unaffected. The leak guard uses the sam
 - Seed = `HMAC-SHA256(project_key, normalized_term)`. Map the seed to a pronounceable pseudo-word made of 2–3 consonant-vowel syllables (`Velmora`, `Tirasko`).
 - Category-aware flavour is optional. Person names → a pseudo first name from a fixed list. Domains → alias + original TLD.
 - Hard constraints, all checked at generation time:
-  1. Not in any vocabulary (English, Turkish, programming).
+  1. Not in any vocabulary (English, Turkish, programming), and not a **part** of a common word in
+     en, tr, fr, de, es, pt, it, nl or of a word of the project. Reverse matches inside words, so
+     `vertu` as an alias would change `ouverture`. Stored aliases that break this rule are
+     replaced at start-up.
   2. Not present anywhere in the repo term index.
   3. **Prefix-free and substring-free** against every other alias. Without this, streaming holdback and substring reverse are ambiguous.
   4. Length ≥ 5 and ≥ the term's length (makes casing transfer injective).
@@ -369,6 +372,11 @@ Typical flow: scan once (on the home PC with a GPU, or anywhere with no LLM), re
 
 ---
 
+**Compound names** (`suspects.py`). `FooTogether` is two harmless words, so the term rules miss it.
+A compound written in comments, UI texts or docs that is never an identifier in the code is most
+likely a product or feature: it is hidden, unless the local model knows it as a public name. The
+user confirms guessed names in the window (*Adlar…*); the choices go to `terms.yaml` and win.
+
 ## 9. Local LLM layer (optional, any model)
 
 ### 9.1 Backends
@@ -469,12 +477,25 @@ anything reaches the proxy.
    **Claude can ask for more.** A small model misses files, so Claude is told that the folder is
    partial and to write what is missing into `NEEDED_FILES.txt`. The request is reversed, the
    same search and yes/no runs on it, the pseudonymized copies are added, and Claude goes on in
-   the same session (`needs.py`, at most 2 rounds). Added files are shown to the user.
+   the same session (`needs.py`, at most 3 rounds). Added files are shown to the user.
 2. **Build.** Each chosen file, and its path, is transformed with the same `Transformer` instance
    the proxy uses (so aliases agree) and written under `.mahlas/shadow/<id>/work/`. The
    pseudonymized baseline and a manifest (shadow path, real path, hash of the real file) are kept
    next to it, outside `work/`. A file whose `reverse(forward(x))` differs from `x`, or that is not
    UTF-8 text, is left out and reported. Claude Code runs with `work/` as its cwd.
+   **Only the needed parts** (`partial.py`, `parts.py`). A file of 80 lines or more is cut into
+   pieces at its lowest indentation. Shown are: pieces the local model says yes to, pieces that
+   match identifiers of the task best, imports, and the lines that open and close the blocks
+   around them. The rest becomes one line, `[[ 90 lines hidden, part 3 ]]`. Parallel files (one per
+   language, say) share one decision. Lines that are only comment are left out without a mark,
+   except directives. The manifest keeps, for each shown line, the real lines it stands for, so
+   hidden lines always survive, in place. Removing, moving, copying or editing a marker is a
+   conflict. Claude asks for `path: part 3` or `path: name` like for a missing file.
+   **Never** (`[shadow] never`, glob patterns): files that do not enter the shadow, whoever asks.
+   **Background** sentences of the task (who, why, plans) are left out: the local model says yes
+   or no per sentence, a sentence with a number, name, path or quote always stays, and the user
+   sees what was left out. This hides what an app is for, not what the edited code does: Claude
+   has to understand that.
 3. **Plan.** After the run, every file in `work/` is compared with its baseline. Because the
    transform never adds or removes newlines (§4.10), baseline line *i* is real line *i*, so a
    change is a set of line hunks. Only the **changed lines** are reversed and spliced into the real
