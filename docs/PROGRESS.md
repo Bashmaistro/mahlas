@@ -323,11 +323,21 @@ prompt with and without mahlas. One run per arm, so this is a case, not a benchm
   per hit. One-shot recall is still poor, so Claude can ask for missing files (`needs.py`).
 - Result: 22/24 hidden checks with mahlas, 24/24 without. The missing part is one locale file.
 
+Then (same day), to reduce what Claude learns: partial files, hidden comments, compound names,
+background sentences left out, a never-list, and a window to confirm guessed names. Repeating the
+task found these faults, all fixed with tests (`test_run_findings.py`):
+- A vague request for files pulled in a status document that describes the whole product. Documents
+  are now picked only by name, and requests have their own, stricter question to the model.
+- Asked for parts with a long request, the model said yes to almost every piece (596 of 683 lines).
+  At most 5 pieces per file now; Claude asks for more.
+- `100` was hidden as a name by the free-text pass, and common words of other languages were hidden
+  too: Claude's own French line came back changed, and repairing it broke the line.
+- Claude asked for a hidden part in its answer, not in the file, and the run ended with no change.
+  Both places are read now.
+- With another GPU program running, 3 parallel slots made the model about 5 times slower than 1
+  slot (7 against 33 tokens/s). `concurrency` is a setting; it is not chosen automatically.
+
 Open:
-- **Round trip:** an alias can be part of an ordinary word ("uvert"-like), so `reverse` changes text
-  that was never aliased. The shadow leaves such a file out (fail-closed); Claude then cannot edit it.
-- **Missed name:** a product name made of a rare word and a common one was judged safe by the local
-  model (confidence 0.9) and was sent. Compound names in the project's own code need a review step.
-- **Over-hiding:** public names (React Native) and ordinary words get aliases. Claude wasted edits
-  because its own new text came back changed.
-- 8 free-text batches fail: the output reaches the token limit.
+- The four runs were on the same task, and fixes were made between them. The last one is not an
+  independent test.
+- Claude still understands what the edited feature does. That cannot be hidden from whoever edits it.
