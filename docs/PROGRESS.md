@@ -398,3 +398,8 @@ Open:
   the real names and the hidden comments kept. macOS and Linux are not tried yet.
 - Seen: a Claude Code request carries the signed-in user's e-mail; mahlas replaced it (PII). "LLM"
   is still pseudonymized as a project term in this fixture.
+- Clean install (2026-12-21, Windows 11): with an empty uv cache, `uvx --from git+…/mahlas mahlas`
+  installs in 25 s. From that install `doctor --canary` passes (0 of 20 canaries left), `scan` finds
+  its bundled vocabulary, and the window opens from the installed package (the page files ship in
+  the wheel), finds Ollama on PATH and links to the Windows download page. Not covered: a machine
+  without WebView2 (Windows 10 without Edge updates), macOS, Linux.
