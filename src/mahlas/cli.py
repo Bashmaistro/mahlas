@@ -463,8 +463,8 @@ def ui(
         str | None, typer.Option("--claude-bin", help="claude executable (default: on PATH).")
     ] = None,
 ) -> None:
-    """Open a desktop window to try mahlas with Claude Code (direct, passthrough or mahlas)."""
-    from mahlas.ui.app import run
+    """Open the desktop window: Claude Code with mahlas, a file area and local models."""
+    from mahlas.ui.webapp import run
     from mahlas.wrapper import find_claude, project_root
 
     root = project_root((project or Path.cwd()).resolve())

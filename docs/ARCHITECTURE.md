@@ -540,6 +540,35 @@ Limits: commands run in `work/` see pseudonymized names, so anything tied to the
 applying. Claude Code can still read outside `work/` by absolute path: the proxy stays on as the
 second layer. No version control is involved.
 
+### 10.6 Desktop window (`mahlas.ui`)
+
+A window to use Claude Code through mahlas without a terminal, for people trying it. It is a native
+window (pywebview: WebView2 on Windows, WebKit on macOS, GTK or Qt WebKit on Linux) whose inside
+is HTML, CSS and JavaScript from the package. No server, no port, no remote resource (a strict
+CSP); nothing it shows leaves the machine. It never points the session it runs in at the proxy:
+each message starts its own `claude -p` child.
+
+- **Layout**, like Claude Code's desktop app: a sidebar (new chat, this run's chats, project
+  folder, models, settings), the chat in the middle (messages, tool calls, status, the box to
+  write in with the mode: mahlas, plain Claude, proxy without changes), and a file area on the
+  right that can be hidden or resized.
+- **File area.** *Files*: the project tree; per file whether Claude got it (fully or in parts),
+  never gets it (`[shadow] never`, credentials) or changed it. A file opens in two views: the real
+  text, and what Claude was given (its shadow copy). Credential files are not displayed at all.
+  *Changes*: the plan of §10.5 as diffs with real names, applied or dropped by the user. *Sent*:
+  what mahlas replaced in the requests of the last message.
+- **Local model.** The window finds Ollama (on PATH, or a server answering at the configured
+  address), starts `ollama serve` if it is installed but not running, and otherwise links to the
+  official download page; it never downloads or runs an installer itself. It lists installed
+  models, offers a short list of suggested ones plus any name, shows a model's download size and
+  the free disk space before pulling, shows progress, and can delete a model. The chosen model is
+  kept in the user's settings file (per OS: `%APPDATA%\mahlas`, `~/Library/Application
+  Support/mahlas`, `~/.config/mahlas`); a project's own `[llm]` in `mahlas.toml` wins.
+- **Code.** `ui/controller.py` holds everything except drawing (prepare, run, needed files,
+  plan, apply) and reports through events; `ui/ollama.py` and `ui/files.py` have no GUI either and
+  are tested without a window. `ui/webapp.py` connects them to the page (`ui/web/`). Text from
+  Claude or files is put on the page as text, never as HTML.
+
 ## 11. Performance
 
 - Claude Code resends the whole history every turn: payloads of 0.3–1 MB, mostly repeated.
@@ -686,7 +715,8 @@ mahlas/
 │   ├── audit/
 │   │   ├── log.py
 │   │   └── inspect.py
-│   └── tui/review.py
+│   ├── tui/review.py
+│   └── ui/                       # desktop window (§10.6): controller, ollama, files, webapp, web/
 ├── tests/
 │   ├── unit/
 │   ├── property/

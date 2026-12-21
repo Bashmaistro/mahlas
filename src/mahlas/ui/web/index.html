@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mahlas</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand"><span class="mascot" id="brand-mascot"></span><span>mahlas</span></div>
+    <button class="new-chat" id="new-chat"><span class="plus">+</span> Yeni sohbet</button>
+    <div class="side-label">Sohbetler</div>
+    <nav id="chats"></nav>
+    <div class="side-bottom">
+      <button class="project" id="project" title="Klasörü değiştir">
+        <span class="project-icon">▤</span>
+        <span class="project-text"><b id="project-name"></b><small id="project-path"></small></span>
+      </button>
+      <button class="side-link" id="open-models"><span>◉</span> Modeller <em id="model-chip"></em></button>
+      <button class="side-link" id="open-names"><span>✱</span> Gizlenen adlar</button>
+      <button class="side-link" id="open-settings"><span>⚙</span> Ayarlar</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="chat-head">
+      <div class="chat-title" id="chat-title">Yeni sohbet</div>
+      <button class="ghost" id="toggle-files" title="Dosya alanı">▥ Dosyalar</button>
+    </header>
+    <section id="transcript" aria-live="polite"></section>
+    <div id="status" hidden><span class="mascot small busy"></span><span id="status-text"></span><span id="status-time"></span></div>
+    <form id="composer" autocomplete="off">
+      <textarea id="input" rows="1" placeholder="Bir görev yaz…" title="Enter gönderir, Shift+Enter yeni satır"></textarea>
+      <div class="composer-row">
+        <div class="seg" id="modes" role="radiogroup"></div>
+        <label class="chip" id="chip-shadow" title="Claude yalnızca yerel modelin seçtiği dosyaları görür"><input type="checkbox" id="opt-shadow"> Gölge alan</label>
+        <label class="chip" id="chip-edits" title="Gölge alan kapalıyken Claude gerçek dosyaları düzenleyebilsin"><input type="checkbox" id="opt-edits"> Düzenlemeye izin ver</label>
+        <span class="grow"></span>
+        <button type="submit" class="send" id="send" title="Gönder">↑</button>
+      </div>
+    </form>
+  </main>
+
+  <div id="splitter" title="Sürükle"></div>
+
+  <aside id="files">
+    <header class="tabs">
+      <button class="tab active" data-tab="tree">Dosyalar</button>
+      <button class="tab" data-tab="changes">Değişiklikler <span class="badge" id="changes-count" hidden></span></button>
+      <button class="tab" data-tab="sent">Giden</button>
+      <span class="grow"></span>
+      <button class="ghost icon" id="close-files" title="Kapat">✕</button>
+    </header>
+    <div class="pane" id="pane-tree">
+      <div class="tree-tools">
+        <input id="filter" placeholder="Dosya ara…">
+        <label class="mini"><input type="checkbox" id="only-given"> Yalnızca Claude'a verilenler</label>
+      </div>
+      <div class="legend"><i class="dot given"></i>Verildi <i class="dot part"></i>Kısmen <i class="dot never"></i>Asla</div>
+      <div id="tree"></div>
+      <div id="viewer" hidden>
+        <div class="viewer-head">
+          <b id="viewer-path"></b>
+          <div class="seg small" id="viewer-views">
+            <button data-view="real" class="on">Gerçek</button>
+            <button data-view="claude">Claude'un gördüğü</button>
+          </div>
+          <button class="ghost icon" id="viewer-close" title="Kapat">✕</button>
+        </div>
+        <div class="viewer-note" id="viewer-note" hidden></div>
+        <pre id="viewer-code"></pre>
+      </div>
+    </div>
+    <div class="pane" id="pane-changes" hidden>
+      <div id="changes"></div>
+    </div>
+    <div class="pane" id="pane-sent" hidden>
+      <div id="sent"><p class="muted">mahlas kipinde bir mesaj gönderince burada, modele giden isteklerde neyin neyle değiştirildiği görünür.</p></div>
+    </div>
+  </aside>
+</div>
+
+<dialog id="dlg-models" class="dlg wide">
+  <header><h2>Yerel model</h2><button class="ghost icon" data-close>✕</button></header>
+  <p class="muted">mahlas, Claude'a ne gideceğine bu bilgisayarda çalışan bir modelle karar verir. Model Ollama ile çalışır ve hiçbir şeyi dışarı göndermez.</p>
+  <div id="ollama-card" class="card"></div>
+  <h3>Bu bilgisayardaki modeller</h3>
+  <div id="installed" class="list"></div>
+  <h3>Model indir</h3>
+  <div id="suggested" class="list"></div>
+  <div class="row custom">
+    <input id="custom-model" placeholder="Başka bir model adı, ör. llama3.1:8b">
+    <button class="secondary" id="custom-size">Boyutuna bak</button>
+  </div>
+  <div id="pull-confirm" class="card confirm" hidden></div>
+  <div id="pull-progress" class="card" hidden>
+    <div class="row"><b id="pull-name"></b><span class="grow"></span><button class="secondary" id="pull-cancel">Durdur</button></div>
+    <div class="bar"><i id="pull-bar"></i></div>
+    <small class="muted" id="pull-status"></small>
+  </div>
+</dialog>
+
+<dialog id="dlg-names" class="dlg">
+  <header><h2>Gizlenen adlar</h2><button class="ghost icon" data-close>✕</button></header>
+  <p class="muted">Tarama ve yerel model bu adları tahminle gizliyor. Claude'un görebileceği adların işaretini kaldır.</p>
+  <div id="names" class="list names"></div>
+  <label class="field">Gizlenecek başka adlar (virgülle ayır)<input id="names-extra"></label>
+  <footer><button class="primary" id="names-save">Kaydet ve yeni sohbet başlat</button></footer>
+</dialog>
+
+<dialog id="dlg-settings" class="dlg">
+  <header><h2>Ayarlar</h2><button class="ghost icon" data-close>✕</button></header>
+  <div class="field">claude programı<div class="row"><code id="claude-path"></code><span class="grow"></span><button class="secondary" id="pick-claude">Seç…</button></div></div>
+  <div class="field">Proje klasörü<div class="row"><code id="project-full"></code><span class="grow"></span><button class="secondary" id="pick-project">Değiştir…</button></div></div>
+  <p class="muted">Her mesaj ayrı bir <code>claude -p</code> süreci başlatır. Bu pencereyi açan oturum proxy'ye bağlanmaz.</p>
+</dialog>
+
+<dialog id="dlg-confirm" class="dlg">
+  <header><h2 id="confirm-title"></h2></header>
+  <p id="confirm-text"></p>
+  <footer><button class="secondary" id="confirm-no">Vazgeç</button><button class="primary danger" id="confirm-yes">Evet</button></footer>
+</dialog>
+
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -268,7 +268,7 @@ list, and decide whether `mahlas claude` can keep the advisor path while a custo
 
 ### 2026-12-18: `mahlas ui` (desktop window)
 
-- `mahlas ui [PROJECT]` opens a tkinter window (Windows, macOS, Linux; no new dependency). Each
+- `mahlas ui [PROJECT]` opened a tkinter window (replaced on 2026-12-21, see below). Each
   message runs a separate `claude -p` child (never the session you work in) in one of three modes:
   plain Claude, passthrough proxy, mahlas. The right panel lists what mahlas changed in the requests
   of the last message (`audit.inspect`). Read-only tools by default; a checkbox allows edits.
@@ -370,3 +370,31 @@ Open:
 - The four runs were on the same task, and fixes were made between them. The last one is not an
   independent test.
 - Claude still understands what the edited feature does. That cannot be hidden from whoever edits it.
+
+### 2026-12-21: new desktop window, local models from the window (ARCHITECTURE §10.6)
+
+- `mahlas ui` is now a pywebview window (WebView2 on Windows, WebKit on macOS, GTK/Qt on Linux)
+  laid out like the Claude Code desktop app: chats on the left, the conversation in the middle, a
+  file area on the right with three tabs. **Dosyalar**: the project tree, marked given / given in
+  part / never, with each file as it is on disk and as Claude was given it. **Değişiklikler**: the
+  planned changes as diffs, applied or dropped from there. **Giden**: what was replaced in the
+  requests of the last message. The tkinter window is gone.
+- **Dependency added: `pywebview`** (it pulls `pythonnet` on Windows). Reason: the window must run
+  on Windows, macOS and Linux in its first version and look close to Claude Code; tkinter could not
+  do the second, and a browser tab was ruled out by the owner.
+- **Models dialog**: finds Ollama (PATH or the usual install folders) and its server, starts
+  `ollama serve` if it is installed and stopped, otherwise opens the official download page (it
+  never runs an installer). Lists installed models; pulls any model by name only after showing its
+  download size (registry manifest) and the free disk space, with progress and a stop button;
+  deletes models. The chosen model is kept in a per-user settings file; a project's `[llm]` wins.
+  Suggested list: the measured model, plus two smaller ones marked as not measured.
+- Code: the window's logic moved out of the GUI into `ui/controller.py` (events instead of
+  widgets), with `ui/ollama.py`, `ui/files.py`, `ui/settings.py`; `ui/webapp.py` is only the bridge.
+  The page puts every text with `textContent` (no HTML from Claude, files or models), has a strict
+  CSP and loads nothing from the network. Paths from the page must stay inside the project, and
+  credential files are never displayed. 24 new unit tests (Ollama mocked with respx).
+- Checked on Windows only: the real window on a copy of `globex-loans`, a real task through it
+  ("add AnnualRate"), 45 s, $0.07–0.10. Claude saw `Galleno…`, the change reached the real file with
+  the real names and the hidden comments kept. macOS and Linux are not tried yet.
+- Seen: a Claude Code request carries the signed-in user's e-mail; mahlas replaced it (PII). "LLM"
+  is still pseudonymized as a project term in this fixture.

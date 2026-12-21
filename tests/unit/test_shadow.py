@@ -366,11 +366,10 @@ def test_credential_files_are_never_picked(proj: Path, rel: str) -> None:
 
 
 def test_claude_continues_after_asking_for_files(proj: Path, t: Transformer) -> None:
-    import queue
     from types import SimpleNamespace
 
     from mahlas.shadow import needs
-    from mahlas.ui.app import App
+    from mahlas.ui.controller import Controller
 
     sh = build_shadow(proj, t, [], proj / ".mahlas" / "shadow")
     runs: list[tuple[str, str | None, bool]] = []
@@ -387,11 +386,11 @@ def test_claude_continues_after_asking_for_files(proj: Path, t: Transformer) -> 
         shadow.add_files(tr, wanted)
         return wanted, []
 
-    ui = SimpleNamespace(
-        engine=SimpleNamespace(pipeline=SimpleNamespace(t=t)), events=queue.Queue(),
-        _run_claude=run, _add_needed=add, _shown=App._shown,
-    )  # fmt: skip
-    App._run_in_shadow(ui, "task", proj, sh, None)  # type: ignore[arg-type]
+    c = Controller(proj, None, lambda k, d: None)
+    c.engine.pipeline = SimpleNamespace(t=t)
+    c.run_claude = run  # type: ignore[method-assign]
+    c.add_needed = add  # type: ignore[method-assign]
+    c.run_in_shadow("task", proj, sh, None)
     assert [(s, shell) for _, s, shell in runs] == [(None, False), ("s1", False)]
     assert "globex" not in runs[1][0]  # the follow-up names no file
     assert sh.manifest_real() == ["globex_billing.py"]
