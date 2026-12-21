@@ -17,6 +17,10 @@ dependencies = [
     "pywebview>=5",
 ]
 
+[project.optional-dependencies]
+# The window on Linux without GTK's WebKit: Qt WebEngine from pip instead (large download).
+qt = ["pywebview[qt]>=5"]
+
 [project.scripts]
 mahlas = "mahlas.cli:app"
 

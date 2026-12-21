@@ -11,9 +11,74 @@ machine**. Responses — including streamed tool calls — are translated back, 
 GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──▶ api.anthropic.com
 ```
 
-**Status: early development (M0–M5 done; real-model evals pending).** See [docs/PROGRESS.md](docs/PROGRESS.md).
-Discovery works without any LLM; a local model (Ollama, llama.cpp, LM Studio, vLLM, …) is optional. Do not rely on it for real
-confidential code until it has been tested by more people.
+**Status: alpha.** It works on the projects it was tried on, but it has not been tested by many
+people yet. Do not rely on it alone for real confidential code. See [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Quick start: the window
+
+```bash
+uvx --from git+https://github.com/Bashmaistro/mahlas mahlas ui path/to/your/project
+```
+
+You need [uv](https://docs.astral.sh/uv/) and [Claude Code](https://claude.com/claude-code) (`claude`
+on your PATH, signed in). The window opens on the project:
+
+- **Left:** your chats, the project folder, *Modeller* (local models), *Gizlenen adlar* (names that
+  are hidden) and *Ayarlar*.
+- **Middle:** the conversation. Below the input, choose the route: **mahlas**, **Düz Claude**
+  (plain Claude Code, for comparison) or **Proxy** (through mahlas without changes).
+- **Right, the file area:**
+  - *Dosyalar*: the project tree. Each file is marked as given to Claude, given in part, or never
+    given. Open a file to see it as it is on disk, or as Claude was given it (with pseudonyms).
+    Credential files (`.env`, keys, service accounts) are never displayed.
+  - *Değişiklikler*: what Claude changed, as a diff with your real names. Nothing reaches your real
+    files until you press *Gerçek dosyalara uygula*.
+  - *Giden*: what was replaced in the requests of the last message.
+
+Each message starts its own `claude -p` process. The window texts are in Turkish for now.
+
+### Local model, from the window
+
+mahlas mode needs a local model. Click **Modeller**:
+
+1. If [Ollama](https://ollama.com) is not installed, the button opens its official download page.
+   You install it yourself; mahlas never runs an installer. If it is installed but stopped, mahlas
+   starts it.
+2. Pick a suggested model or type any Ollama model name. Before downloading, the window shows the
+   download size and your free disk space. The download shows progress and can be stopped.
+3. The model you choose is saved for your user. A project's own `[llm]` in `mahlas.toml` wins.
+
+| Model | Download | Note |
+|---|---|---|
+| `mimo-v2.6:9b-q4_K_M` | 6.6 GB | The one mahlas was measured with. 8 GB of GPU memory recommended. |
+| `qwen2.5:7b-instruct` | 4.7 GB | Not measured with mahlas. |
+| `qwen2.5:3b-instruct` | 1.9 GB | For weaker machines. Not measured; expect more mistakes. |
+
+### Platforms
+
+The window is a native window ([pywebview](https://pywebview.flowrl.com/)): WebView2 on Windows,
+WebKit on macOS, GTK or Qt on Linux. **Only Windows has been tried.** On Linux, either install your
+distribution's GTK WebKit packages for Python (`python3-gi`, `gir1.2-webkit2-4.1` on Debian/Ubuntu),
+or use the Qt build from pip:
+
+```bash
+uvx --from "mahlas[qt] @ git+https://github.com/Bashmaistro/mahlas" mahlas ui .
+```
+
+## What happens when you send a message (mahlas mode)
+
+1. **Scan, once per project.** Rules and the local model decide which words of the project are
+   sensitive (names, codenames, hosts, people) and which are ordinary. Secrets and PII are found by
+   rules.
+2. **The words of your message.** The local model checks the task text first, so ordinary words
+   reach Claude as you wrote them, and a word you use as a name ("the Turna project") is hidden.
+3. **Shadow workspace.** The local model picks the files the task needs (and, in long files, the
+   parts). Claude works in a pseudonymized copy of only those files, outside your project. If it
+   needs more, it asks, and mahlas adds them.
+4. **Back to you.** Claude's changes come back as diffs with the real names. You apply or drop them.
+
+Without the shadow workspace (checkbox off, or `mahlas claude` in a terminal), Claude works on your
+real files through the proxy, and tool calls are reversed on the fly.
 
 ## How it works (short)
 
@@ -24,6 +89,14 @@ confidential code until it has been tested by more people.
 - Reversal is byte-exact so `Edit.old_string` matches the real file.
 
 Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## In a terminal
+
+```bash
+mahlas claude          # Claude Code through mahlas in this project (scans first if needed)
+mahlas scan --llm      # scan the project with the local model
+mahlas serve           # the proxy alone; set ANTHROPIC_BASE_URL yourself
+```
 
 ## Other clients
 
@@ -50,10 +123,12 @@ wire_api = "responses"
 
 Not yet tested with a real Codex session.
 
-## Optional: a local model
+## Local model in `mahlas.toml`
 
-A local model classifies the words the rules leave UNKNOWN and reviews rare words that might be
-names. It only ever runs on this machine or your private network, never on the request path.
+The local model classifies the words the rules leave UNKNOWN, reviews rare words that might be
+names, and in the window also reads your message and picks files. It only ever runs on this machine
+or your private network, never on the request path. Without one, mahlas uses rules only and hides
+more than it needs to. To set it per project instead of in the window:
 
 ```toml
 # mahlas.toml
@@ -71,8 +146,11 @@ background. `mahlas eval` measures a model on the labeled set: see
 
 mahlas is **not** a compliance certification. It changes names; it does not hide algorithms, code
 structure, business rules, numbers, images or PDFs (`media_policy = "block"` refuses them). Claude may
-still infer who a client is from public API shapes or the business domain. Names that are also
-ordinary words (*Deniz*, *Ege*) need an entry in `terms.yaml`. Read the full
+still infer who a client is from public API shapes or the business domain, and it always
+understands what the feature it edits does. Names that are also ordinary words (*Deniz*, *Ege*) are
+judged by the local model per message; it still makes mistakes, so check *Gizlenen adlar* and add
+the ones that matter to `terms.yaml`. The local model is a 9B model: it can hide too much, and it can
+miss a name. Read the full
 [threat model](docs/THREAT_MODEL.md) before relying on it.
 
 ## Trust, but verify
@@ -90,7 +168,8 @@ blocks and the pseudonym mapping, behind a per-run token.
 ```bash
 uv sync
 uv run pytest
-uv run mypy src/mahlas/core src/mahlas/proxy
+uv run mypy --strict src/mahlas/core src/mahlas/proxy src/mahlas/ui
+uv run mahlas ui tests/fixtures/repos/globex-loans   # the window on a fictional project
 uv run mahlas serve --record     # daemon mode: export ANTHROPIC_BASE_URL yourself
 ```
 
