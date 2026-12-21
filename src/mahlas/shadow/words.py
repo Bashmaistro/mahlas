@@ -10,6 +10,10 @@ those stay hidden. No model, no answer or a doubtful one: the word stays hidden.
 The other way round, a word of the dictionary can be a codename ("turna projesi"). The names the
 model finds include generic words ("projesi", "customer"), so each one is checked twice: is the
 word itself about software or business, and is it a name in this message. What remains is hidden.
+
+Person names that are also words ("nehir", "green") pass only if two questions about this message
+both say that it is the ordinary word: the one of the scan (``discovery/names.py``) and the last
+one above.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from mahlas.config import Config
 from mahlas.core.casing import fold
 from mahlas.core.split import subwords
 from mahlas.core.transform import Transformer
+from mahlas.discovery.names import lines_with, never_a_person
 from mahlas.discovery.vocabulary import ascii_fold, get_vocabulary
 from mahlas.engine import state_dir
 from mahlas.llm.backend import LLMBackend
@@ -91,6 +96,11 @@ async def _choice(
     return got if got in options else ""
 
 
+async def _kind(backend: LLMBackend, message: str, word: str) -> str:
+    user = f"Message: {message}\nWord: {word}"
+    return await _choice(backend, KIND, user, "kind", ["name", "word"], why="refers_to")
+
+
 async def _is_codename(backend: LLMBackend, message: str, word: str) -> bool:
     """For a word the model listed as a name. Only a clear answer clears it."""
     if await _choice(backend, FIELD, word, "field", ["work", "other"]) == "work":
@@ -136,6 +146,25 @@ async def settle_words(
         t.release(await _ordinary(backend, vault, found, named, cfg))
         hidden: list[str] = []
         words = {fold(w): w for w in reversed(subwords(message))}
+        # Names that are also words ("nehir", "green"): asked for every message, because the next
+        # one may mean the person. Nothing is kept for later sessions.
+        people = {
+            n
+            for n in words
+            if vocab.is_name(n) and n not in decided and n not in t.terms and n not in t.safe
+        }
+        lines = lines_with([("", message)], people, vocab.is_name)  # without the sure people
+        plain = {
+            n
+            for n, x in lines.items()
+            if x
+            and await never_a_person(backend, n, x)
+            and await _kind(backend, message, words[n]) == "word"
+        }
+        t.release(plain)
+        for n in sorted(people - plain):
+            if t.is_decided(n):  # an ordinary word in an earlier message, a person now
+                t.add_term(words[n], "person", "boundary", source="llm")
         for n, w in sorted(words.items()):
             if (
                 n in (named or ())

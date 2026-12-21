@@ -32,6 +32,7 @@ class Model:
         kind: str | None = "name",
     ) -> None:
         self.kind = kind
+        self.use = "word"
         self.hide, self.unsure, self.names = hide, unsure, names
         self.asked: list[str] = []
         self.seen = ""
@@ -47,6 +48,8 @@ class Model:
             if self.kind is None:
                 raise RuntimeError("down")
             return {"refers_to": "x", "kind": self.kind}
+        if "l0" in schema["properties"]:
+            return {k: self.use for k in schema["properties"]}
         terms = [x["term"] for x in json.loads(messages[-1]["content"])]
         self.asked += terms
         return {
@@ -210,3 +213,39 @@ async def test_a_wrong_guess_can_be_undone(tmp_path: Path) -> None:
     v.close()
     assert await settle_words(Model(names=["turna"]), t, tmp_path, TURNA, Config()) == []
     assert "turna" in t.forward(TURNA)
+
+
+RIVER = "Haritada nehir katmanını aç"
+
+
+async def test_a_name_in_its_everyday_meaning_is_readable(tmp_path: Path) -> None:
+    t = project(tmp_path)
+    assert "nehir" not in project(tmp_path).forward(RIVER)
+    await settle_words(Model(kind="word"), t, tmp_path, RIVER, Config())
+    assert "nehir" in t.forward(RIVER)
+    later, v = build_transformer(tmp_path, Config())  # decided for this message only
+    v.close()
+    assert "nehir" not in later.forward(RIVER)
+
+
+@pytest.mark.parametrize("how", ["person", "named", "no answer", "apostrophe", "scan"])
+async def test_a_person_stays_hidden(tmp_path: Path, how: str) -> None:
+    rows = [("nehir", "Nehir", "sensitive", "person", "gazetteer", 2)] if how == "scan" else []
+    t = project(tmp_path, *rows)  # type: ignore[arg-type]
+    m = Model(kind={"named": "name", "no answer": None}.get(how, "word"))
+    m.use = "person" if how == "person" else "word"
+    text = "Bunu Nehir'e sor" if how == "apostrophe" else "bunu nehir istedi"
+    await settle_words(m, t, tmp_path, text, Config())
+    assert "nehir" not in t.forward(text).lower()
+
+
+async def test_a_word_in_one_message_can_be_a_person_in_the_next(tmp_path: Path) -> None:
+    t = project(tmp_path)
+    await settle_words(Model(kind="word"), t, tmp_path, RIVER, Config())
+    t.forward(RIVER)
+    m = Model()
+    m.use = "person"
+    await settle_words(m, t, tmp_path, "bunu nehir istedi", Config())
+    sent = t.forward("bunu nehir istedi")
+    assert "nehir" not in sent
+    assert t.reverse(sent) == "bunu nehir istedi"

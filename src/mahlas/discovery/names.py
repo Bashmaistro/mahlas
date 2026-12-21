@@ -92,7 +92,7 @@ async def _ask(
     return raw if isinstance(raw, dict) else {}
 
 
-async def _never_a_person(backend: LLMBackend, name: str, lines: list[str]) -> bool:
+async def never_a_person(backend: LLMBackend, name: str, lines: list[str]) -> bool:
     ids = [f"l{i}" for i in range(len(lines))]
     listing = "\n".join(f"{k}: {x}" for k, x in zip(ids, lines, strict=True))
     fields = {k: {"type": "string", "enum": ["person", "word"]} for k in ids}
@@ -121,7 +121,7 @@ async def only_words(
     """The ``names`` that the project uses as ordinary words only."""
     found = {n: x for n, x in lines_with(texts, names, is_name).items() if x}
     order = sorted(found)
-    used = await asyncio.gather(*(_never_a_person(backend, n, found[n]) for n in order))
+    used = await asyncio.gather(*(never_a_person(backend, n, found[n]) for n in order))
     words = [n for n, ok in zip(order, used, strict=True) if ok]
     parts = [words[i : i + MEANING_BATCH] for i in range(0, len(words), MEANING_BATCH)]
     return set().union(*await asyncio.gather(*(_with_meaning(backend, x) for x in parts)))

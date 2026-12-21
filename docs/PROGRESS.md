@@ -364,8 +364,9 @@ Open:
   messages it was not tuned on, 13 of 15 were hidden, 2 were sent ("copper tenant", "mercan
   ortamı"), and none of 190 other words was hidden by this step. One model, one run.
 - If the project uses the word as an ordinary one, the scan's decision stands and it is sent.
-- Gazetteer names in their everyday sense ("green badge", "nehir") are still hidden in a message when
-  the project does not contain them: only the scan asks whether a name is just a word.
+- Person names that are also words ("nehir", "green") in a message pass now only if two questions
+  about that message both say "ordinary word". In 12 messages it was not tuned on: 0 of 14 people
+  sent, 5 of 13 everyday uses readable (before: 0), the rest still hidden.
 - The four runs were on the same task, and fixes were made between them. The last one is not an
   independent test.
 - Claude still understands what the edited feature does. That cannot be hidden from whoever edits it.
