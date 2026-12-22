@@ -69,7 +69,7 @@ Re-identification is a real limit. If the code calls a public, well-known API, C
 
 **D7. Secrets are never persisted.** Secret values live only in process memory. The vault and audit logs store only placeholders and HMACs.
 
-**D8. Decisions are sticky within a session.** This keeps prompt caching stable and history consistent. A term can move UNKNOWN→SENSITIVE at any time. It moves anonymized→plain only in a **new session**. Words the model writes itself (outside alias spans) are already known upstream, so they become SAFE for the session; this keeps `forward(reverse(y)) == y` for model-invented names.
+**D8. Decisions are sticky within a session.** This keeps prompt caching stable and history consistent. A term can move UNKNOWN→SENSITIVE at any time. It moves anonymized→plain only in a **new session**. Words the model writes itself (outside alias spans) are already known upstream, so they become SAFE; this keeps `forward(reverse(y)) == y` for model-invented names. These learned words are kept in the vault, so a restarted proxy (every `mahlas claude` run, then `--resume`) forwards the same history bytes: thinking blocks are bound to their prefix (`system`, `tools`, earlier messages), and on models with preserved thinking a changed prefix is a 400 error. Policy terms (user, scan) still win over a learned word.
 
 **D9. The local-model layer is pluggable.** Any OpenAI-compatible endpoint works, Ollama native is supported, and a `null` backend gives a rules-only mode. Prompts are model-agnostic and there is an eval harness, so each model's quality is measured rather than assumed.
 

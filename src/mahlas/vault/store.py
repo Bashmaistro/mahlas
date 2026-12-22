@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS learned_safe (
+    norm TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS session (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at REAL NOT NULL
@@ -136,6 +139,9 @@ class Vault:
             "SELECT kind, original_value, fake_value FROM fake"
         ):
             t.load_fake(kind, original, fake)
+        # Words upstream wrote itself. Policy terms loaded later still win: a term in
+        # t.terms is matched before the learned set is ever consulted.
+        t.learned_safe.update(n for (n,) in self.db.execute("SELECT norm FROM learned_safe"))
 
     def drop_aliases_except(self, keep: set[str]) -> None:
         """Forget retired aliases and their stored casings."""
@@ -167,6 +173,8 @@ class Vault:
                     )
                 elif e[0] == "surface":
                     self.db.execute("INSERT OR IGNORE INTO surface VALUES (?, ?)", (e[1], e[2]))
+                elif e[0] == "safe":
+                    self.db.execute("INSERT OR IGNORE INTO learned_safe VALUES (?)", (e[1],))
                 else:
                     _, kind, original, fake = e
                     self.db.execute(

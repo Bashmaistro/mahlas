@@ -65,6 +65,7 @@ JournalEntry = (
     tuple[Literal["variant"], str, str, str]  # term, alias, base
     | tuple[Literal["surface"], str, str]  # original surface, alias surface
     | tuple[Literal["fake"], str, str, str]  # kind, original, fake
+    | tuple[Literal["safe"], str]  # a word upstream wrote itself (learned SAFE)
 )
 
 
@@ -494,6 +495,9 @@ class Transformer:
             if norm not in self.terms and self.is_unknown(norm):
                 self.learned_safe.add(norm)
                 self._unknown_memo[norm] = False
+                # Persisted, so a restarted proxy forwards the same history bytes:
+                # thinking blocks are bound to that history (prefix check).
+                self.journal.append(("safe", norm))
 
     def learn(self, text: str) -> str:
         """Learn from model-written text that is passed on as it is. Returns ``text``."""

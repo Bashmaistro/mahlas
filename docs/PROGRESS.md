@@ -156,6 +156,27 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 
 ## Open issues
 
+- **Prefix checks on thinking blocks (found 2026-12-22 in the API docs).** Models with preserved
+  thinking fingerprint `system`, `tools` and every earlier message in each thinking block's
+  signature; if a later request sends that prefix differently, Opus 5.6, Sonnet 5.6 and Fable 5.2
+  answer 400 ("bound to a different conversation"). The API compares parsed JSON, so formatting
+  does not matter, but every pseudonymized byte does. mahlas therefore has to send history
+  identically on every turn and across restarts (I3/I4 plus persistence):
+  - Fixed: words Claude wrote and mahlas learned as SAFE were lost on restart, so `claude --resume`
+    through a new `mahlas claude` changed the history (`Frobnicator` became a pseudonym). They are now
+    kept in the vault (`tests/unit/test_restart_stability.py`).
+  - Still open: the known I3 limits below (nested terms, Turkish casing variants, alias glued to
+    another word), and a policy change between sessions (a term added to `terms.yaml`, a new scan).
+    Proposal: a persistent forward memo keyed by `sha256(original text)` → pseudonymized text (no
+    originals or secret values stored; the leak guard still checks the output, so a newly sensitive
+    term blocks instead of leaking). Not implemented: it changes D8 and the cache design.
+- **I2 edge case (found 2026-12-22 by a 2,000-example run, already in the pulled code):** in
+  `token: sk-ant-qqq…q-çce` the secret rule takes the trailing `-`, the unknown word `çce` ends up glued
+  to the placeholder (`MAHLAS_SECRET_1ED5BFvumetu`) and, since `F→v` is no sub-word boundary, it is not
+  reversed. Not a leak; the reader sees a pseudonym and an Edit on that line would not match. A fix has
+  to keep streaming reverse (I7) equal to whole-text reverse, so it needs a design decision: e.g.
+  placeholders that always end in a digit, or boundary-free reverse next to placeholders.
+
 - `media_policy` defaults to `warn` (architecture default): images and PDFs go out unchanged.
   Consider `block` as the default before a public release.
 - `mahlas claude` uses `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; its exact effect is a day-1 question.
@@ -171,6 +192,15 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 - `tools[].name` can grow past the 64-character limit when an alias is longer than the original.
 
 ## Session log
+
+### 2026-12-22 (macOS 15.7, Apple M2; the original dev Mac)
+
+- Pulled 36 commits from the Windows machine. On macOS: 432 tests, ruff, `mypy --strict` green.
+- Clean install from GitHub on macOS with an empty uv cache: 6 s; `doctor --canary` passes from it.
+- `mahlas ui` opens on macOS (pywebview + WebKit; a window installed with `[qt]` was also running).
+  The window was only looked at, no task run through it.
+- Advisor tool: result blocks now round-trip verbatim (see claude-code-notes.md).
+- Prefix checks: restart drift of learned SAFE words fixed; remaining sources listed above.
 
 ### 2026-12-15 (Windows dev machine)
 
