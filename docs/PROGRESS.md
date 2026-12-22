@@ -156,6 +156,11 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 
 ## Open issues
 
+- **v0.1.0 released (2026-12-22, pre-release):** tag `v0.1.0` on `7f72c46`, with
+  `Mahlas-0.1.0-macos-arm64.zip` (built from a clean export of the tag in a neutral folder; the
+  bundle and its embedded archive were scanned and hold no user name or home path). Apple Silicon,
+  macOS 15+ only (Homebrew's Python libraries need 15.0); not notarized, so Gatekeeper rejects it
+  until "Open Anyway". Changes after `596e29c` were not re-tested on Windows.
 - **Testing by other people (from 2026-12-22):** guide `docs/TESTING.md`, issue forms (bug,
   feedback) and `SECURITY.md` for private leak reports. GitHub private vulnerability reporting is
   on (2026-12-22); the repository stays public.
