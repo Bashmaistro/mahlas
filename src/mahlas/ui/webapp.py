@@ -101,6 +101,7 @@ class Api:
         got = self._window.create_file_dialog(webview.FOLDER_DIALOG, directory=here)
         if got:
             self._ctl.set_project(Path(got[0]))
+            settings.save(project=str(self._ctl.project))  # the app reopens it next time
         return self.state()
 
     def pick_claude(self) -> dict[str, Any]:

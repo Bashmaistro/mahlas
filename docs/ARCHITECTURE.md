@@ -569,6 +569,14 @@ each message starts its own `claude -p` child.
   plan, apply) and reports through events; `ui/ollama.py` and `ui/files.py` have no GUI either and
   are tested without a window. `ui/webapp.py` connects them to the page (`ui/web/`). Text from
   Claude or files is put on the page as text, never as HTML.
+- **CSP.** The page allows `'unsafe-eval'` and nothing else beyond `'self'`: pywebview returns every
+  Python call's result through `evaluate_js`, which is an `eval`, and WebKit (macOS) applies the page
+  CSP to it. Nothing untrusted reaches `eval`, because the page writes text with `textContent` only.
+- **As an app.** `ui/desktop.py` is the entry point when there is no terminal (the macOS bundle built
+  by `packaging/macos/build_app.sh`, PyInstaller, onedir): it takes PATH from the login shell
+  (`$SHELL -ilc`, with a marker, 5 s timeout) merged with the usual tool folders, opens the last
+  project from the settings file (else the home folder) and never runs in `/`. `find_claude` also
+  tries the installers' usual places when PATH has no `claude`.
 
 ## 11. Performance
 

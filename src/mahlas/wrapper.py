@@ -54,8 +54,27 @@ def scan_staleness(root: Path, vault: Vault, limit: int = 20_000) -> Staleness:
     return Staleness(False, changed)
 
 
+def claude_fallbacks() -> list[Path]:
+    """Where Claude Code's installers put ``claude``. An app opened from Finder or the
+    Dock gets a minimal PATH, so these are tried when PATH has no ``claude``."""
+    home = Path.home()
+    return [
+        home / ".local" / "bin" / "claude",
+        home / ".claude" / "local" / "claude",
+        Path("/opt/homebrew/bin/claude"),
+        Path("/usr/local/bin/claude"),
+    ]
+
+
 def find_claude(explicit: str | None = None) -> str | None:
-    return explicit or os.environ.get("MAHLAS_CLAUDE_BIN") or shutil.which("claude")
+    found = explicit or os.environ.get("MAHLAS_CLAUDE_BIN") or shutil.which("claude")
+    if found:
+        return found
+    if os.name != "nt":
+        for p in claude_fallbacks():
+            if p.is_file() and os.access(p, os.X_OK):
+                return str(p)
+    return None
 
 
 def child_env(base_url: str, extra: dict[str, str] | None = None) -> dict[str, str]:

@@ -2,7 +2,11 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- 'unsafe-eval': pywebview returns every Python call's result to the page through
+     evaluate_js, which wraps it in eval(). WebKit (macOS) enforces the page CSP on that, so
+     without it the window stays empty on macOS. Nothing untrusted reaches eval: the page
+     writes all text with textContent and loads nothing from elsewhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>mahlas</title>
 <link rel="stylesheet" href="app.css">

@@ -197,6 +197,15 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 
 ### 2026-12-22 (macOS 15.7, Apple M2; the original dev Mac)
 
+- **`Mahlas.app` for macOS** (`packaging/macos/build_app.sh [--install]`, PyInstaller at build time
+  only, 109 MB, ad-hoc signed): opens from the Dock as "Mahlas" with its own icon
+  (`packaging/macos/make_icon.py`), finds `claude` without a terminal PATH, remembers the project.
+  Installed and tried on this Mac: the window draws, Settings shows `~/.local/bin/claude`.
+- **Fixed: the window was empty on macOS.** Its CSP (`script-src 'self'`) blocked pywebview's
+  `evaluate_js`, which wraps scripts in `eval()`; WebKit enforces the page CSP there (WebView2 on
+  Windows did not), so no Python call ever returned. `'unsafe-eval'` is now allowed, nothing else
+  changed (`tests/unit/test_ui_csp.py`). This also affected `mahlas ui` run from a terminal on macOS.
+
 - Pulled 36 commits from the Windows machine. On macOS: 432 tests, ruff, `mypy --strict` green.
 - Clean install from GitHub on macOS with an empty uv cache: 6 s; `doctor --canary` passes from it.
 - `mahlas ui` opens on macOS (pywebview + WebKit; a window installed with `[qt]` was also running).

@@ -91,7 +91,15 @@ def test_wrapper_runs_claude_through_the_proxy(
 def test_wrapper_without_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path))
+    # find_claude also looks in the installers' usual places (~/.local/bin, ...), so an
+    # empty PATH alone no longer means "no claude": isolate HOME too.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("MAHLAS_CLAUDE_BIN", raising=False)
+    from mahlas.wrapper import claude_fallbacks
+
+    if any(p.exists() for p in claude_fallbacks()):
+        pytest.skip("a system-wide claude is installed outside HOME")
     r = CliRunner().invoke(app, ["claude"])
     assert r.exit_code == 127
 

@@ -57,13 +57,28 @@ mahlas mode needs a local model. Click **Modeller**:
 ### Platforms
 
 The window is a native window ([pywebview](https://pywebview.flowrl.com/)): WebView2 on Windows,
-WebKit on macOS, GTK or Qt on Linux. **Only Windows has been tried.** On Linux, either install your
+WebKit on macOS, GTK or Qt on Linux. Tried on Windows 11 and macOS 15. On Linux, either install your
 distribution's GTK WebKit packages for Python (`python3-gi`, `gir1.2-webkit2-4.1` on Debian/Ubuntu),
 or use the Qt build from pip:
 
 ```bash
 uvx --from "mahlas[qt] @ git+https://github.com/Bashmaistro/mahlas" mahlas ui .
 ```
+
+### macOS: a normal app
+
+Build `Mahlas.app` once and open it like any other app (Dock, Launchpad, Spotlight):
+
+```bash
+sh packaging/macos/build_app.sh --install   # builds dist/Mahlas.app, copies it to ~/Applications
+```
+
+It needs macOS and uv; PyInstaller is pulled for the build only. The app opens the project you
+chose last in the window (*Ayarlar → Proje klasörü*), else your home folder. An app opened from the
+Dock does not get your terminal's PATH, so it reads PATH from your login shell once at start and
+also looks for `claude` where its installers put it (`~/.local/bin`, `~/.claude/local`,
+`/opt/homebrew/bin`). The app is signed ad hoc for this Mac only, not notarized: to give it to
+someone else, they should build it themselves.
 
 ## What happens when you send a message (mahlas mode)
 
