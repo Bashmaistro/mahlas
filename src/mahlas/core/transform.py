@@ -662,23 +662,32 @@ class Transformer:
         """Resolved reverse spans. ``raw`` collects every key occurrence before
         boundary checks (the stream reverser holds those back near the end)."""
         self._ensure_rev()
+        matches = list(self._rev_auto.iter(fold(text)))
         cands: list[Span] = []
-        for s, e, (typ, key) in self._rev_auto.iter(fold(text)):
+        # Placeholders and fakes are exact, self-delimiting keys. A replacement can glue
+        # a pseudonym to one (``MAHLAS_SECRET_1ED5BFvumetu``: the secret took the ``-``
+        # that separated the words), so their edges count as sub-word boundaries.
+        starts: set[int] = set()
+        ends: set[int] = set()
+        for s, e, (typ, key) in matches:
+            if typ == "alias" or text[s:e] != key:
+                continue
+            starts.add(s)
+            ends.add(e)
+            cands.append(Span(s, e, Kind.SECRET if typ == "ph" else Kind.PII, key))
+        for s, e, (typ, key) in matches:
             if raw is not None:
                 raw.append((s, e))
-            if typ == "alias":
-                v = self.by_alias[key]
-                info = self.terms.get(v.term)
-                mode = info.mode if info else "boundary"
-                if mode == "boundary" and not (is_boundary(text, s) and is_boundary(text, e)):
-                    continue
-                cands.append(Span(s, e, Kind.TERM, key))
-            elif text[s:e] != key:
+            if typ != "alias":
                 continue
-            elif typ == "ph":
-                cands.append(Span(s, e, Kind.SECRET, key))
-            else:  # fakes are prefix- and substring-free, see _fake()
-                cands.append(Span(s, e, Kind.PII, key))
+            v = self.by_alias[key]
+            info = self.terms.get(v.term)
+            mode = info.mode if info else "boundary"
+            if mode == "boundary" and not (
+                (is_boundary(text, s) or s in ends) and (is_boundary(text, e) or e in starts)
+            ):
+                continue
+            cands.append(Span(s, e, Kind.TERM, key))
         return resolve_leftmost_longest(cands)
 
     def _reverse_one(self, sp: Span, surface: str) -> str:
@@ -744,7 +753,9 @@ class TextReverser:
     def __init__(self, t: Transformer) -> None:
         self._t = t
         self._buf = ""
-        self._ctx = ""  # last character already consumed: left context for boundaries
+        # Text already consumed, kept as left context: a placeholder or fake that went out
+        # earlier still makes the edge of a pseudonym right after it a boundary.
+        self._ctx = ""
         self._seen: list[str] = []  # upstream text, for learn_safe at flush
 
     def feed(self, chunk: str) -> str:
@@ -776,10 +787,17 @@ class TextReverser:
                 if s >= off and e + LOOKAHEAD > n:
                     cut = min(cut, s)
             folded = fold(text)
+            pending: set[int] = set()  # where an unfinished key may begin
             for j in range(min(t._rev_max - 1, n - off), 0, -1):
                 if folded[n - j :] in t._rev_prefixes:
-                    cut = min(cut, n - j)
-                    break
+                    pending.add(n - j)
+            if pending:
+                cut = min(cut, min(pending))
+            # A pseudonym followed by an unfinished placeholder or fake: its right edge
+            # becomes a boundary only once that key is complete.
+            for s, e in raw:
+                if s >= off and e in pending:
+                    cut = min(cut, s)
             changed = True
             while changed:
                 changed = False
@@ -792,7 +810,7 @@ class TextReverser:
             [Span(sp.start - off, sp.end - off, sp.kind, sp.ref) for sp in spans if sp.end <= cut],
             t._reverse_one,
         )
-        if cut > off:
-            self._ctx = text[cut - 1]
+        keep = max(t._rev_max, 1)
+        self._ctx = text[max(0, cut - keep) : cut]
         self._buf = text[cut:]
         return out

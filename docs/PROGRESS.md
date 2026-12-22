@@ -170,12 +170,14 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
     Proposal: a persistent forward memo keyed by `sha256(original text)` → pseudonymized text (no
     originals or secret values stored; the leak guard still checks the output, so a newly sensitive
     term blocks instead of leaking). Not implemented: it changes D8 and the cache design.
-- **I2 edge case (found 2026-12-22 by a 2,000-example run, already in the pulled code):** in
-  `token: sk-ant-qqq…q-çce` the secret rule takes the trailing `-`, the unknown word `çce` ends up glued
-  to the placeholder (`MAHLAS_SECRET_1ED5BFvumetu`) and, since `F→v` is no sub-word boundary, it is not
-  reversed. Not a leak; the reader sees a pseudonym and an Edit on that line would not match. A fix has
-  to keep streaming reverse (I7) equal to whole-text reverse, so it needs a design decision: e.g.
-  placeholders that always end in a digit, or boundary-free reverse next to placeholders.
+- **I2 edge case (found 2026-12-22 by a 2,000-example run): fixed the same day.** In
+  `token: sk-ant-qqq…q-çce` the secret rule took the trailing `-`, so the word after it was glued to
+  the placeholder (`MAHLAS_SECRET_1ED5BFvumetu`) and, `F→v` being no sub-word boundary, was not
+  reversed; the mirror case (an all-upper name right before a placeholder) failed the same way.
+  Reverse now treats the edges of exact placeholders and fakes as boundaries, and the stream reverser
+  keeps a key-long left context and holds a pseudonym while a key after it is unfinished
+  (`tests/unit/test_glued_replacements.py`; invariants pass at 10,000 examples). Side effect, by
+  design: model-written text that glues a pseudonym directly to a placeholder now reverses too.
 
 - `media_policy` defaults to `warn` (architecture default): images and PDFs go out unchanged.
   Consider `block` as the default before a public release.

@@ -197,6 +197,7 @@ Once a secret or PII value is known it is replaced **anywhere** it appears, cont
 - Build one automaton over all alias surfaces and placeholders. A `vault_version` snapshot is taken after forward completes for the same request.
 - Replace each match with the stored original surface, or with a casing-derived one per 4.6.
 - When the target is a **JSON string** (tool input), insert the JSON-escaped original. Secrets can contain `"` and `\`.
+- A boundary-mode pseudonym's edge also counts as a boundary where an exact placeholder or PII fake touches it. A replacement can glue a pseudonym to one (`MAHLAS_SECRET_1ED5BFvumetu`, where the secret took the `-` that separated the words), and those keys are exact and self-delimiting.
 
 ### 4.10 Invariants (enforced by tests; never relax a test to make it pass)
 
@@ -286,7 +287,7 @@ feed(chunk):
     emit reverse(buf[:-k]); buf = buf[-k:]
 flush(): emit reverse(buf)
 ```
-This is correct only because aliases are prefix-free and substring-free (4.5).
+This is correct only because aliases are prefix-free and substring-free (4.5). Two more rules keep streaming equal to whole-text reverse with the placeholder/fake edge rule of 4.9: the left context kept between chunks is as long as the longest key (not one character), so a placeholder that already went out is still seen; and a pseudonym followed by text that may be the start of a placeholder or fake is held until that key is complete.
 
 **Tool JSON (v2, M5):** `core/jsonstream.py` tokenizes the raw JSON fragments, passes structure through as it arrives and reverses string *values* (never keys) through a TextReverser each, re-encoding them as JSON. Escapes, `\uXXXX` and surrogate pairs split across fragments are held back. For any fragmentation the result equals the whole-document reverse. The same reverser handles OpenAI `tool_calls[].function.arguments`.
 
