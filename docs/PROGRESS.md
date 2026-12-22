@@ -157,8 +157,8 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
 ## Open issues
 
 - **Testing by other people (from 2026-12-22):** guide `docs/TESTING.md`, issue forms (bug,
-  feedback) and `SECURITY.md` for private leak reports. GitHub private vulnerability reporting must
-  be switched on for the repository (owner's setting) for that link to work.
+  feedback) and `SECURITY.md` for private leak reports. GitHub private vulnerability reporting is
+  on (2026-12-22); the repository stays public.
 
 - **Prefix checks on thinking blocks (found 2026-12-22 in the API docs).** Models with preserved
   thinking fingerprint `system`, `tools` and every earlier message in each thinking block's
