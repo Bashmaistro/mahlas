@@ -575,7 +575,9 @@ each message starts its own `claude -p` child.
 - **As an app.** `ui/desktop.py` is the entry point when there is no terminal (the macOS bundle built
   by `packaging/macos/build_app.sh`, PyInstaller, onedir): it takes PATH from the login shell
   (`$SHELL -ilc`, with a marker, 5 s timeout) merged with the usual tool folders, opens the last
-  project from the settings file (else the home folder) and never runs in `/`. `find_claude` also
+  project from the settings file, or asks for one with the macOS folder dialog, and never runs in
+  `/`. The home folder and anything above it are never a project (`too_broad`), in the app, in
+  Settings and in `mahlas ui`: the file area and the scan walk the whole project. `find_claude` also
   tries the installers' usual places when PATH has no `claude`.
 
 ## 11. Performance

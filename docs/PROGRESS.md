@@ -201,6 +201,10 @@ Then check `.mahlas/audit/*.jsonl` and the recordings (`egress_body` is what lef
   only, 109 MB, ad-hoc signed): opens from the Dock as "Mahlas" with its own icon
   (`packaging/macos/make_icon.py`), finds `claude` without a terminal PATH, remembers the project.
   Installed and tried on this Mac: the window draws, Settings shows `~/.local/bin/claude`.
+- **Fixed the same day: the first app build opened the home folder** when no project was saved, so
+  the file area walked the whole home folder and macOS asked for access to every protected folder
+  (Desktop, Documents, Photos, other apps' data). Now the app asks for the folder on first start, and
+  the home folder or anything above it is refused everywhere (`too_broad`).
 - **Fixed: the window was empty on macOS.** Its CSP (`script-src 'self'`) blocked pywebview's
   `evaluate_js`, which wraps scripts in `eval()`; WebKit enforces the page CSP there (WebView2 on
   Windows did not), so no Python call ever returned. `'unsafe-eval'` is now allowed, nothing else

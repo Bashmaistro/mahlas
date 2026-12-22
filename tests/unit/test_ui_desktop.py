@@ -59,11 +59,69 @@ def test_start_project_remembers_the_last_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MAHLAS_SETTINGS_DIR", str(tmp_path / "settings"))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert desktop.start_project() == Path.home()
-    proj = tmp_path / "proj"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    assert desktop.start_project() is None  # nothing chosen yet: the app asks
+    proj = tmp_path / "home" / "proj"
     proj.mkdir()
     settings.save(project=str(proj))
     assert desktop.start_project() == proj
-    settings.save(project=str(tmp_path / "deleted"))
-    assert desktop.start_project() == Path.home()
+    settings.save(project=str(tmp_path / "home" / "deleted"))
+    assert desktop.start_project() is None
+    settings.save(project=str(tmp_path / "home"))  # a home folder saved by an older version
+    assert desktop.start_project() is None
+
+
+@posix_only
+def test_home_and_above_are_never_a_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    (home / "dev" / "proj").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert desktop.too_broad(home)
+    assert desktop.too_broad(tmp_path)  # above home
+    assert desktop.too_broad(Path("/"))
+    assert not desktop.too_broad(home / "dev" / "proj")
+    assert not desktop.too_broad(home / "dev")
+
+
+@posix_only
+def test_ask_project_retries_until_a_real_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    home = tmp_path / "home"
+    proj = home / "proj"
+    proj.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    answers = [str(home) + "/", str(proj) + "/"]  # first the home folder, then a project
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "choose folder" in cmd[-1]:
+            return subprocess.CompletedProcess(cmd, 0, answers.pop(0) + "\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")  # the alert
+
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.ask_project() == proj
+    assert sum("display alert" in c[-1] for c in calls) == 1
+
+    monkeypatch.setattr(
+        desktop.subprocess, "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "", "User canceled."),
+    )  # fmt: skip
+    assert desktop.ask_project() is None
+
+
+def test_ui_refuses_the_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from mahlas.cli import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    r = CliRunner().invoke(app, ["ui", str(tmp_path)])
+    assert r.exit_code == 2

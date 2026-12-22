@@ -73,8 +73,11 @@ Build `Mahlas.app` once and open it like any other app (Dock, Launchpad, Spotlig
 sh packaging/macos/build_app.sh --install   # builds dist/Mahlas.app, copies it to ~/Applications
 ```
 
-It needs macOS and uv; PyInstaller is pulled for the build only. The app opens the project you
-chose last in the window (*Ayarlar → Proje klasörü*), else your home folder. An app opened from the
+It needs macOS and uv; PyInstaller is pulled for the build only. On first start the app asks for
+the project folder (macOS folder dialog) and then reopens the last one (*Ayarlar → Proje klasörü*
+changes it). The home folder, or anything above it, is refused: the window reads the whole project
+folder, and in a home folder that would mean every protected folder and a macOS permission prompt
+for each. An app opened from the
 Dock does not get your terminal's PATH, so it reads PATH from your login shell once at start and
 also looks for `claude` where its installers put it (`~/.local/bin`, `~/.claude/local`,
 `/opt/homebrew/bin`). The app is signed ad hoc for this Mac only, not notarized: to give it to

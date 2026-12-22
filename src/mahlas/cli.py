@@ -464,10 +464,19 @@ def ui(
     ] = None,
 ) -> None:
     """Open the desktop window: Claude Code with mahlas, a file area and local models."""
+    from mahlas.ui.desktop import too_broad
     from mahlas.ui.webapp import run
     from mahlas.wrapper import find_claude, project_root
 
     root = project_root((project or Path.cwd()).resolve())
+    if too_broad(root):
+        typer.secho(
+            f"error: {root} is not a project folder (the home folder or above). The window reads "
+            "the whole folder; open a project: mahlas ui path/to/project",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(2)
     run(root, find_claude(claude_bin))
 
 

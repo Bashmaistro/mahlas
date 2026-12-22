@@ -100,7 +100,16 @@ class Api:
         here = str(self._ctl.project)
         got = self._window.create_file_dialog(webview.FOLDER_DIALOG, directory=here)
         if got:
-            self._ctl.set_project(Path(got[0]))
+            from mahlas.ui.desktop import too_broad
+
+            chosen = Path(got[0])
+            if too_broad(chosen):
+                self._ctl.status(
+                    "Bu klasör proje olamaz: ev klasörü ya da üstü seçilemez, çünkü mahlas "
+                    "seçilen klasörün tamamını okur. Projenin kendi klasörünü seç."
+                )
+                return self.state()
+            self._ctl.set_project(chosen)
             settings.save(project=str(self._ctl.project))  # the app reopens it next time
         return self.state()
 
