@@ -1,0 +1,61 @@
+name: "Deneme geri bildirimi · Test feedback"
+description: "Denedin: ne iyi gitti, ne kötü gitti, Claude takma adlarla nasıl çalıştı? · You tried it: what worked, what did not, how did Claude do with pseudonyms?"
+labels: ["feedback", "tester"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kısa da olsa çok değerli. **Gerçek kod, gerçek isim, şifre yazma.**
+        Short is fine. **No real code, real names or secrets.**
+  - type: dropdown
+    id: project
+    attributes:
+      label: "Ne üzerinde denedin? · What did you try it on?"
+      options:
+        - "Kurgusal globex-loans projesi · The fictional fixture"
+        - "Kendi gizli olmayan projem · My own non-confidential project"
+        - "Gerçek iş projesi · A real work project"
+    validations:
+      required: true
+  - type: textarea
+    id: languages
+    attributes:
+      label: "Proje dili ve büyüklüğü · Language and size"
+      placeholder: "C#, ~300 dosya / TypeScript, küçük"
+  - type: dropdown
+    id: hiding
+    attributes:
+      label: "Gizleme · Hiding"
+      description: "inspect last --diff ile baktığında · when you looked with inspect last --diff"
+      options:
+        - "Gizlenmesi gerekenler gizlenmişti, fazlası yoktu · Right amount"
+        - "Gereksiz kelimeler de gizlenmişti · Too much was hidden"
+        - "Bakmadım · I did not look"
+    validations:
+      required: true
+  - type: textarea
+    id: over
+    attributes:
+      label: "Gereksiz gizlenen kelimeler (varsa) · Words hidden for no reason"
+      description: "Sıradan kelimeler: değişken adları, Türkçe/İngilizce kelimeler. Gizli bir ad yazma. · Ordinary words only."
+  - type: dropdown
+    id: quality
+    attributes:
+      label: "Claude işi ne kadar iyi yaptı? · How well did Claude do the task?"
+      options:
+        - "mahlas'sız kadar iyi · As well as without mahlas"
+        - "Biraz daha kötü · A bit worse"
+        - "Belirgin şekilde kötü · Clearly worse"
+        - "Karşılaştırmadım · Did not compare"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: "Gözlemler · Notes"
+      description: "Ne iyi gitti, ne zorladı, kurulumda nerede takıldın? · What worked, what did not, where did setup get stuck?"
+  - type: input
+    id: os
+    attributes:
+      label: "İşletim sistemi · OS"
+      placeholder: "macOS 15, Windows 11, Ubuntu 24.04"

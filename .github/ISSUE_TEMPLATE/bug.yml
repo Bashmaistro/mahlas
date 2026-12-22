@@ -1,0 +1,44 @@
+name: "Hata · Bug"
+description: "Bir şey çalışmadı, çöktü ya da düzenleme dosyaya uygulanmadı. · Something failed, crashed, or an edit was not applied."
+labels: ["bug", "tester"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Gerçek kodunu, gerçek isimleri, şifreleri yapıştırma.** Sorunu gösteren uydurma, küçük bir örnek yeter.
+        Gerçek bir ad ya da şifre dışarı gittiyse bu form değil: [gizli bildirim](https://github.com/Bashmaistro/mahlas/security/advisories/new).
+        **Do not paste real code, real names or secrets.** A small made-up example is enough. Leaks go to the private report.
+  - type: dropdown
+    id: where
+    attributes:
+      label: "Nerede? · Where?"
+      options:
+        - "mahlas claude (terminal)"
+        - "mahlas ui (pencere · window)"
+        - "Mahlas.app (macOS)"
+        - "mahlas scan / review"
+        - "OpenAI uyumlu istemci · OpenAI-compatible client (Aider, Codex, ...)"
+        - "Kurulum · Install"
+        - "Diğer · Other"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: "Ne oldu, ne bekliyordun? · What happened, what did you expect?"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Adımlar · Steps"
+      description: "Mümkünse tests/fixtures/repos/globex-loans üzerinde tekrarla. · If you can, reproduce it on the fictional globex-loans fixture."
+      placeholder: "1. ...\n2. ...\n3. ..."
+  - type: textarea
+    id: env
+    attributes:
+      label: "Ortam · Environment"
+      description: "`mahlas --version`, `claude --version`, `mahlas doctor` çıktısı ve işletim sistemi (gerçek veri içermez). · Output of these and your OS (no real data in them)."
+      render: text
+    validations:
+      required: true

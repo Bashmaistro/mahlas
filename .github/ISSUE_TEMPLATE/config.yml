@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Sızıntı / güvenlik sorunu (gizli) · Leak or security issue (private)"
+    url: https://github.com/Bashmaistro/mahlas/security/advisories/new
+    about: "Gerçek bir ad, şifre ya da kişisel veri dışarı gittiyse buradan bildir, herkese açık issue açma. · If a real name, secret or personal data went out, report it here, not in a public issue."
+  - name: "Test kılavuzu · How to test"
+    url: https://github.com/Bashmaistro/mahlas/blob/main/docs/TESTING.md
+    about: "Kurulum ve deneme adımları. · Setup and what to try."

@@ -14,6 +14,12 @@ GlobexLoanInterestCalculator  ──▶  VelmoraLoanInterestCalculator  ──�
 **Status: alpha.** It works on the projects it was tried on, but it has not been tested by many
 people yet. Do not rely on it alone for real confidential code. See [docs/PROGRESS.md](docs/PROGRESS.md).
 
+## Help test it
+
+mahlas needs testers on real machines and real projects. The guide (Turkish) walks through a
+1-minute self-test, a fictional project and your own one: [docs/TESTING.md](docs/TESTING.md).
+Report bugs and feedback through **Issues**; report a leak **privately** ([SECURITY.md](SECURITY.md)).
+
 ## Quick start: the window
 
 ```bash
