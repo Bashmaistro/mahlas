@@ -18,7 +18,7 @@ from mahlas.core.detectors.secrets import PLACEHOLDER_RE
 from mahlas.core.spans import Kind
 from mahlas.core.transform import Transformer
 
-THINKING = {"thinking", "redacted_thinking"}
+THINKING = {"thinking", "redacted_thinking", "advisor_tool_result"}  # verbatim blocks
 
 
 def strings(node: Any, path: str = "") -> Iterator[tuple[str, str]]:

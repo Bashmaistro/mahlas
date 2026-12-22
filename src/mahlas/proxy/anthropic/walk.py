@@ -14,6 +14,10 @@ Fn = Callable[[str], str]
 JSON = Any
 
 THINKING = frozenset({"thinking", "redacted_thinking"})
+# Blocks produced upstream that the API wants back unchanged: thinking (signed) and
+# advisor results ("round-trip the result blocks verbatim"). Untouched both ways and
+# outside the leak guard: they hold only what upstream itself wrote.
+VERBATIM = THINKING | {"advisor_tool_result"}
 # Claude Code's own attribution line. Upstream rejects a request whose line was altered.
 BILLING_HEADER = re.compile(
     r"x-anthropic-billing-header:"
@@ -141,7 +145,7 @@ class RequestWalker:
         if not isinstance(b, dict):
             return b
         typ = b.get("type")
-        if isinstance(typ, str) and typ in THINKING:
+        if isinstance(typ, str) and typ in VERBATIM:
             return b  # I5: byte-identical
         b = dict(b)
         if typ in MEDIA:
@@ -196,7 +200,7 @@ def reverse_block(b: JSON, fn: Fn, *, tools: bool = True) -> JSON:
     if not isinstance(b, dict):
         return b
     typ = b.get("type")
-    if isinstance(typ, str) and typ in THINKING:
+    if isinstance(typ, str) and typ in VERBATIM:
         return b
     b = dict(b)
     if typ == "text":
@@ -238,7 +242,7 @@ def _strings(body: JSON) -> Iterator[str]:
             yield from _strings(v)
     elif isinstance(body, dict):
         typ = body.get("type")
-        if isinstance(typ, str) and typ in THINKING:  # a schema `properties.type` is a dict
+        if isinstance(typ, str) and typ in VERBATIM:  # a schema `properties.type` is a dict
             return
         for k, v in body.items():
             yield k

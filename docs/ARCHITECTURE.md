@@ -65,7 +65,7 @@ Re-identification is a real limit. If the code calls a public, well-known API, C
 
 **D5. Reversal is byte-exact and the round trip is an identity.** Text is never normalized, re-encoded or re-wrapped. Only matched spans change, and newlines are never added or removed, so the line numbers in `Read` output stay valid.
 
-**D6. Thinking blocks are never touched.** `thinking` and `redacted_thinking` blocks carry signatures and must be sent back exactly as received. They contain only pseudonyms anyway, so the user sees pseudonyms in thinking, which is acceptable.
+**D6. Thinking blocks are never touched.** `thinking` and `redacted_thinking` blocks carry signatures and must be sent back exactly as received. They contain only pseudonyms anyway, so the user sees pseudonyms in thinking, which is acceptable. The same holds for `advisor_tool_result` blocks (advisor tool, beta `advisor-tool-2026-03-01`): the API asks for them to be round-tripped verbatim, and their advice is written from the pseudonymized transcript (or encrypted).
 
 **D7. Secrets are never persisted.** Secret values live only in process memory. The vault and audit logs store only placeholders and HMACs.
 
@@ -204,7 +204,7 @@ Once a secret or PII value is known it is replaced **anywhere** it appears, cont
 - **I2** `reverse(forward(x)) == x` for any input text.
 - **I3** `forward(reverse(y)) == y` for any text `y` made of pseudonymized text plus arbitrary model-written text that uses alias surfaces.
 - **I4** Determinism: the same input and the same vault state give identical output. This is what keeps prompt caching working.
-- **I5** `thinking` and `redacted_thinking` blocks are byte-identical in both directions.
+- **I5** `thinking`, `redacted_thinking` and `advisor_tool_result` blocks are byte-identical in both directions.
 - **I6** Egress never contains an original SENSITIVE term, a secret value or a structured-PII original (leak guard).
 - **I7** For **any** chunking of an SSE stream, streaming reverse equals non-streaming reverse.
 - **I8** Secret values are never written to disk: not in the vault, logs, audit or crash dumps. Use a redacting `__repr__`.

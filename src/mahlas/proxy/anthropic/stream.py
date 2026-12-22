@@ -9,7 +9,7 @@ from typing import Any
 from mahlas.core.jsonstream import JsonStreamReverser
 from mahlas.core.transform import TextReverser, Transformer
 from mahlas.proxy.anthropic.sse import Event, SSEParser, serialize
-from mahlas.proxy.anthropic.walk import THINKING, deep_all, deep_safe
+from mahlas.proxy.anthropic.walk import VERBATIM, deep_all, deep_safe
 
 
 class _Text:
@@ -83,7 +83,7 @@ class SSEReverser:
         if not isinstance(idx, int) or not isinstance(block, dict):
             return ev.raw
         btype = block.get("type")
-        if btype in THINKING:
+        if btype in VERBATIM:
             self.blocks[idx] = _Pass()
             return ev.raw
         block = dict(block)

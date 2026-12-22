@@ -62,3 +62,21 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
 ```
 
 Then share the files in `recordings/` (auth headers are already redacted).
+
+## The advisor tool (2026-12-22, from the API docs)
+
+The benchmarks found an `advisor` call in every direct session and none through a custom base URL.
+What the API docs establish:
+
+- The advisor is a **server tool** (`advisor_20260301`, beta header `advisor-tool-2026-03-01`). The
+  executor emits `server_tool_use` (`name: "advisor"`, empty input); the result comes back as an
+  `advisor_tool_result` block, plaintext (`advisor_result`) or encrypted (`advisor_redacted_result`).
+- Result blocks must be sent back **verbatim**. mahlas now passes them untouched both ways and keeps
+  them out of the leak guard, like thinking blocks (I5, `tests/protocol/test_advisor_blocks.py`).
+- Claude Code 2.1.328 contains the tool and its beta header, so the client decides when to offer it.
+  Why it does not with a custom base URL is still unproven; the next real session should record the
+  request `tools` and `anthropic-beta` with and without a base URL (`mahlas serve --passthrough --record`).
+
+Also from the docs: models with preserved thinking run a **prefix check** (see PROGRESS, open
+issues): any change to `system`, `tools` or an earlier message after a thinking block was produced
+invalidates it, and on Opus 5.6 / Sonnet 5.6 / Fable 5.2 that is a 400 error.
